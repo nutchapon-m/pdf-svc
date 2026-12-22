@@ -1,15 +1,25 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import 'pdf_editor_view.dart';
 
-/// flutter run --dart-define=PDF_SERVICE_URL=https://YOUR-CDN/v1/mobile.html
+/// flutter run --dart-define=PDF_URL='https://...' \
+///   --dart-define=PDF_SERVICE_URL=https://YOUR-CDN/v1/mobile.html
 const _pageUrl = String.fromEnvironment(
   'PDF_SERVICE_URL',
   defaultValue: 'http://localhost:4173/v1/mobile.html',
 );
+
+/// The document to edit, e.g. a presigned S3 URL. A real app asks its server for one each time,
+/// because they expire.
+const _pdfUrl = String.fromEnvironment('PDF_URL');
+
+String get _fileName {
+  final segments = Uri.parse(_pdfUrl).pathSegments;
+  return segments.isEmpty || segments.last.isEmpty ? 'document.pdf' : segments.last;
+}
 
 void main() => runApp(const MaterialApp(home: DocumentScreen()));
 
@@ -21,13 +31,34 @@ class DocumentScreen extends StatefulWidget {
 }
 
 class _DocumentScreenState extends State<DocumentScreen> {
-  /// Stands in for your server.
+  /// The last saved file. Stands in for your server.
   Uint8List? _stored;
+  bool _loading = false;
+
+  Future<Uint8List?> _download() async {
+    setState(() => _loading = true);
+    String problem;
+    try {
+      final response = await http.get(Uri.parse(_pdfUrl));
+      if (response.statusCode == 200) return response.bodyBytes;
+      problem = 'HTTP ${response.statusCode}';
+    } on Exception catch (error) {
+      // Only the type: the message can contain the URL, and signed URLs carry secrets.
+      problem = '${error.runtimeType}';
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('โหลดไฟล์ไม่สำเร็จ ($problem)')),
+      );
+    }
+    return null;
+  }
 
   Future<void> _edit() async {
-    // In a real app: (await http.get(url, headers: {...})).bodyBytes
-    final bytes =
-        _stored ?? (await rootBundle.load('assets/sample.pdf')).buffer.asUint8List();
+    final bytes = _stored ?? await _download();
+    if (bytes == null) return;
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -45,14 +76,20 @@ class _DocumentScreenState extends State<DocumentScreen> {
     final stored = _stored;
     return Scaffold(
       appBar: AppBar(title: const Text('เอกสาร')),
-      body: ListTile(
-        leading: const Icon(Icons.picture_as_pdf),
-        title: const Text('ใบคำขอใช้บริการ'),
-        subtitle: Text(
-          stored == null ? 'ยังไม่ได้แก้ไข' : 'บันทึกแล้ว ${(stored.length / 1024).round()} KB',
-        ),
-        onTap: _edit,
-      ),
+      body: _pdfUrl.isEmpty
+          ? const Center(child: Text('ยังไม่ได้กำหนดไฟล์ ให้รันด้วย --dart-define=PDF_URL=...'))
+          : ListTile(
+              leading: const Icon(Icons.picture_as_pdf),
+              title: Text(_fileName),
+              subtitle: Text(
+                _loading
+                    ? 'กำลังโหลด...'
+                    : stored == null
+                    ? 'ยังไม่ได้แก้ไข'
+                    : 'บันทึกแล้ว ${(stored.length / 1024).round()} KB',
+              ),
+              onTap: _loading ? null : _edit,
+            ),
     );
   }
 }
@@ -107,7 +144,7 @@ class _EditorScreenState extends State<EditorScreen> {
               : PdfEditorView(
                   pageUrl: Uri.parse(_pageUrl),
                   bytes: widget.bytes,
-                  fileName: 'ใบคำขอใช้บริการ.pdf',
+                  fileName: _fileName,
                   onSave: widget.onSave,
                   onDirtyChanged: (dirty) => setState(() => _dirty = dirty),
                   onError: (message, {required fatal}) {

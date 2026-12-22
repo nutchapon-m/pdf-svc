@@ -2,13 +2,21 @@ import { AnnotationMode, RenderingCancelledException } from 'pdfjs-dist/legacy/b
 import { useEffect, useRef } from 'react'
 import { totalRotation } from '../core/geometry'
 import type { PageRef } from '../engine/types'
-import { useEditor } from './context'
+import { onPhone, useEditor } from './context'
 
 /** While zooming, the old bitmap is stretched; drawing every step would be wasted work. */
 const SETTLE_MS = 120
 
-/** iOS Safari refuses larger canvases. */
-const MAX_PIXELS = 16_000_000
+/**
+ * iOS Safari refuses larger canvases. Each pixel takes 4 bytes, and iOS stops a WebView that uses
+ * too much memory, so phones get half: 32 MB a page.
+ */
+const MAX_PIXELS = onPhone ? 8_000_000 : 16_000_000
+
+/** Safari keeps the bitmap of a removed canvas until some later garbage collection. */
+function release(canvas: Element | null) {
+  if (canvas instanceof HTMLCanvasElement) canvas.width = canvas.height = 0
+}
 
 interface Props {
   page: PageRef
@@ -29,7 +37,8 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
     const source = editor.sources.get(sourceId)
     if (!container || !source) return
     if (!active) {
-      container.replaceChildren() // frees the bitmap of far-away pages
+      release(container.firstElementChild) // frees the bitmap of far-away pages
+      container.replaceChildren()
       return
     }
     let cancelled = false
@@ -50,9 +59,17 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
         annotationMode: hideFields ? AnnotationMode.ENABLE_FORMS : AnnotationMode.ENABLE,
       })
       stop = () => task.cancel()
-      await task.promise
+      try {
+        await task.promise
+      } catch (error) {
+        release(canvas)
+        throw error
+      }
+      if (cancelled) return release(canvas)
       // Swap only when finished, so zooming doesn't flash white.
-      if (!cancelled) container.replaceChildren(canvas)
+      const old = container.firstElementChild
+      container.replaceChildren(canvas)
+      release(old)
     }
     const timer = setTimeout(
       () =>
@@ -69,6 +86,16 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
       stop?.()
     }
   }, [editor, sourceId, index, rotation, scale, active, hideFields])
+
+  // pdf.js keeps the decoded images of every page it has drawn: about 35 MB for a scanned A4.
+  useEffect(() => {
+    if (!active) return
+    const pdf = editor.sources.get(sourceId)?.pdf
+    return () => {
+      // Does nothing while the page is still being drawn elsewhere, e.g. as a thumbnail.
+      void pdf?.getPage(index + 1).then((pdfPage) => pdfPage.cleanup(), () => {})
+    }
+  }, [editor, sourceId, index, active])
 
   return <div className="canvas" ref={box} />
 }

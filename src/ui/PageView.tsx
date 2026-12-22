@@ -13,7 +13,7 @@ import { newId } from '../core/resources'
 import type { PageRef } from '../engine/types'
 import { AnnotationView } from './annotations'
 import { layerStyle, measureText } from './layout'
-import { useEditor, useNear, useUi } from './context'
+import { onPhone, useEditor, useNear, useUi } from './context'
 import { FormLayer } from './FormLayer'
 import { PdfCanvas } from './PdfCanvas'
 import { useOnPinch } from './usePinch'
@@ -27,7 +27,7 @@ interface Props {
 export const PageView = memo(function PageView({ page, number, scale }: Props) {
   const editor = useEditor()
   const root = useRef<HTMLDivElement>(null)
-  const near = useNear(root, 900)
+  const near = useNear(root, onPhone ? 300 : 900)
   const tool = useUi((s) => s.tool)
   const pending = useUi((s) => s.pending)
   const annotations = useUi((s) => s.doc.annotations)

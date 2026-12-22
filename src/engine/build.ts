@@ -141,11 +141,14 @@ async function copySource(
 
   const copier = PDFObjectCopier.for(src.context, out.context)
   const result = new Map<string, PDFPage>()
+  const used = new Set<number>()
   for (const { id, index } of wanted) {
     const srcPage = srcPages[index]
     if (!srcPage) continue
     // Copy by reference so that links and widgets resolve to this same page object.
-    const ref = copier.copy(srcPage.ref)
+    let ref = copier.copy(srcPage.ref)
+    if (used.has(index)) ref = duplicatePage(out, ref)
+    used.add(index)
     const leaf = out.context.lookup(ref)
     if (!(leaf instanceof PDFPageLeaf)) throw new Error(`Page ${index + 1} is not readable`)
     // Pages may share one /Contents array; drawing on one must not touch the others.
@@ -162,6 +165,38 @@ async function copySource(
   }
   if (primary) copyDocumentInfo(src, out, copier)
   return result
+}
+
+/** A second page object showing the same content. Fonts and images are shared, not repeated. */
+function duplicatePage(out: PDFDocument, original: PDFRef): PDFRef {
+  const { context } = out
+  const page = context.lookup(original, PDFDict).clone(context)
+  const ref = context.register(page)
+  page.delete(PDFName.of('B')) // article threads list each page once
+  const annots = page.lookup(PDFName.of('Annots'))
+  if (!(annots instanceof PDFArray)) return ref
+
+  // An annotation may belong to one page only.
+  const copies = new Map<PDFRef, PDFRef>([[original, ref]])
+  const dicts: PDFDict[] = []
+  const list = annots.asArray().map((item) => {
+    const dict = context.lookup(item)
+    if (!(dict instanceof PDFDict)) return item
+    const copy = dict.clone(context)
+    dicts.push(copy)
+    const copyRef = context.register(copy)
+    if (item instanceof PDFRef) copies.set(item, copyRef)
+    return copyRef
+  })
+  // Comments and their pop-ups point at each other and at their page.
+  for (const dict of dicts) {
+    for (const [key, value] of dict.entries()) {
+      const copy = value instanceof PDFRef && copies.get(value)
+      if (copy) dict.set(key, copy)
+    }
+  }
+  page.set(PDFName.of('Annots'), context.obj(list))
+  return ref
 }
 
 function copyDocumentInfo(src: PDFDocument, out: PDFDocument, copier: PDFObjectCopier): void {

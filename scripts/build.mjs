@@ -55,8 +55,6 @@ async function buildLoader(outDir, entryPath) {
 }
 await buildLoader(dir, `./${entry}`)
 await buildLoader(`dist/${major}`, `../${version}/${entry}`)
-// The example keeps its own copy, as a real project would.
-await copyFile('src/api.ts', 'examples/react-ts/src/pdf-service.d.ts')
 
 // Fetched by pdf.js only for documents that need them.
 await mkdir(`${dir}/pdfjs`, { recursive: true })

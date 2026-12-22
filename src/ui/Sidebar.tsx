@@ -80,6 +80,7 @@ export function Sidebar() {
             {action('rotateRight', editor.t('rotateRight'), () => editor.rotate(selected, 90))}
             {action('up', editor.t('moveUp'), () => editor.nudge(selected, -1))}
             {action('down', editor.t('moveDown'), () => editor.nudge(selected, 1))}
+            {action('duplicate', editor.t('duplicate'), () => void editor.duplicate(selected))}
             {editor.has('split') &&
               action('extract', editor.t('extract'), () => void editor.extractPages(selected))}
             {action('delete', editor.t('delete'), () => editor.remove(selected))}

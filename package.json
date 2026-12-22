@@ -8,7 +8,7 @@
     "typecheck": "tsc -b",
     "lint": "oxlint",
     "test": "vitest run",
-    "build": "tsc -b && node scripts/build.mjs",
+    "build": "cp src/api.ts examples/react-ts/src/pdf-service.d.ts && tsc -b && node scripts/build.mjs",
     "serve": "node scripts/serve.mjs",
     "demo": "pnpm build && pnpm serve",
     "example:react": "vite --config examples/react-ts/vite.config.ts"

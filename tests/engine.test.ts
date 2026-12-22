@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { describe, expect, it } from 'vitest'
 import { copyBox, displaySize, toDisplay, toPage, totalRotation } from '../src/core/geometry'
@@ -122,6 +122,35 @@ describe('page operations', () => {
     expect(out.getForm().getFields().map((f) => f.getName())).not.toContain('secret')
   })
 
+  it('duplicates a page without repeating its content or linking the two', async () => {
+    const doc = await PDFDocument.create()
+    const original = doc.addPage([400, 600])
+    original.drawText('ORIGINAL', { x: 50, y: 500, size: 20 })
+    const link = doc.context.register(
+      doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 9, 9], P: original.ref }),
+    )
+    original.node.addAnnot(link)
+    const a = { id: 'a', name: 'a.pdf', bytes: await doc.save() }
+    const { bytes } = await buildPdf(
+      input({
+        sources: [a],
+        pages: [page('a', 0), page('a', 0, { id: 'copy', rotation: 90 }), page('a', 0, { id: 'copy2' })],
+        annotations: [text('copy', 'NOTE')],
+      }),
+    )
+    const [first, second, third] = await readPages(bytes)
+    expect([first, third]).toEqual(['ORIGINAL', 'ORIGINAL'])
+    expect(second).toContain('NOTE')
+    const out = await PDFDocument.load(bytes)
+    expect(out.getPages().map((p) => p.getRotation().angle)).toEqual([0, 90, 0])
+    expect(dump(out).split(hex('ORIGINAL'))).toHaveLength(2)
+    const annots = out.getPages().map((p) => p.node.Annots()!.get(0))
+    expect(new Set(annots).size).toBe(3)
+    out.getPages().forEach((p, i) => {
+      expect(out.context.lookup(annots[i], PDFDict).get(PDFName.of('P'))).toBe(p.ref)
+    })
+  })
+
   it('refuses to build an empty document', async () => {
     await expect(buildPdf(input({}))).rejects.toThrow('no pages')
   })
@@ -189,6 +218,22 @@ describe('forms', () => {
     const form = (await PDFDocument.load(bytes)).getForm()
     expect(form.getTextField('person.name').getText()).toBe('one')
     expect(form.getTextField('person_2.name').getText()).toBe('two')
+  })
+
+  it('keeps a duplicated form page independent', async () => {
+    const a = await makeSource('a', ['A', 'LAST'], true)
+    const { bytes, warnings } = await buildPdf(
+      input({
+        sources: [a, { ...a, id: 'copy' }], // what the editor does for pages with fields
+        pages: [page('a', 0), page('copy', 0), page('a', 1)],
+        forms: { a: { note: 'one' }, copy: { note: 'two' } },
+      }),
+    )
+    expect(warnings).toEqual([])
+    expect((await readPages(bytes)).map((t) => t.slice(0, 4))).toEqual(['A', 'A', 'LAST'])
+    const form = (await PDFDocument.load(bytes)).getForm()
+    expect(form.getTextField('note').getText()).toBe('one')
+    expect(form.getTextField('note_2').getText()).toBe('two')
   })
 
   it('reports unknown fields instead of failing', async () => {

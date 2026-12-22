@@ -1,5 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type {
+  Activities,
+  ActivityEvent,
   EditorEvents,
   EditorOptions,
   ExportOptions,
@@ -8,6 +10,7 @@ import type {
   OutputFile,
   PdfEditor,
   PdfSource,
+  Theme,
   ToolName,
 } from '../api'
 import { chunkPages, parseRanges } from '../engine/ranges'
@@ -81,6 +84,7 @@ export class EditorCore implements PdfEditor {
   state: UiState
   private scrollToPage: ((pageId: string) => void) | null = null
   onDestroy: (() => void) | null = null
+  applyTheme: ((theme: Theme) => void) | null = null
 
   private readonly listeners = new Set<() => void>()
   private readonly handlers = new Map<string, Set<(event: never) => void>>()
@@ -123,6 +127,7 @@ export class EditorCore implements PdfEditor {
     if (options.onLoad) this.on('load', options.onLoad)
     if (options.onChange) this.on('change', options.onChange)
     if (options.onError) this.on('error', options.onError)
+    if (options.onActivity) this.on('activity', options.onActivity)
   }
 
   // ---- state plumbing ----
@@ -144,6 +149,10 @@ export class EditorCore implements PdfEditor {
     if (locale === this.state.locale) return
     this.t = translator(locale)
     this.set({ locale })
+  }
+
+  setTheme(theme: Theme): void {
+    this.applyTheme?.({ ...theme, primary: theme.primary ?? this.options.primaryColor })
   }
 
   has(feature: Feature): boolean {
@@ -169,17 +178,30 @@ export class EditorCore implements PdfEditor {
     })
   }
 
+  private log<K extends keyof Activities>(name: K, detail: Activities[K]): void {
+    const event = { name, time: new Date().toISOString(), document: this.fileName, detail }
+    this.emit('activity', event as ActivityEvent)
+  }
+
+  /** 1-based numbers of these pages, in document order. */
+  private numbersOf(ids: Iterable<string>): number[] {
+    const wanted = new Set(ids)
+    return this.state.doc.pages.flatMap((p, i) => (wanted.has(p.id) ? [i + 1] : []))
+  }
+
   /**
    * Records an undoable change. Consecutive changes with the same `key` (typing, dragging)
-   * become one undo step.
+   * become one undo step. Returns whether this started a new step.
    */
-  commit(patch: Partial<DocState>, key: string | null = null): void {
-    if (key === null || key !== this.coalesceKey) {
+  commit(patch: Partial<DocState>, key: string | null = null): boolean {
+    const isNew = key === null || key !== this.coalesceKey
+    if (isNew) {
       this.past = [...this.past, this.state.doc].slice(-HISTORY_LIMIT)
     }
     this.coalesceKey = key
     this.future = []
     this.applyDoc({ ...this.state.doc, ...patch })
+    return isNew
   }
 
   /** Ends the current coalesced change, e.g. on pointer up. */
@@ -210,6 +232,7 @@ export class EditorCore implements PdfEditor {
     this.future = [this.state.doc, ...this.future]
     this.coalesceKey = null
     this.applyDoc(previous)
+    this.log('history.undo', {})
   }
 
   redo(): void {
@@ -219,6 +242,7 @@ export class EditorCore implements PdfEditor {
     this.past = [...this.past, this.state.doc]
     this.coalesceKey = null
     this.applyDoc(next)
+    this.log('history.redo', {})
   }
 
   toast(message: string, tone: 'error' | 'info' = 'error'): void {
@@ -229,11 +253,12 @@ export class EditorCore implements PdfEditor {
     }, 6000)
   }
 
-  private fail(error: unknown, message: string): Error {
+  private fail(error: unknown, message: string, operation: Activities['error']['operation']): Error {
     const wrapped = error instanceof Error ? error : new Error(String(error))
     console.error('[pdf-service]', wrapped)
     this.toast(message)
     this.emit('error', { error: wrapped })
+    this.log('error', { operation, message: wrapped.message })
     return wrapped
   }
 
@@ -241,6 +266,7 @@ export class EditorCore implements PdfEditor {
     const wrapped = error instanceof Error ? error : new Error(String(error))
     console.error('[pdf-service] the editor UI crashed', wrapped)
     this.emit('error', { error: wrapped })
+    this.log('error', { operation: 'render', message: wrapped.message })
   }
 
   // ---- opening ----
@@ -279,19 +305,21 @@ export class EditorCore implements PdfEditor {
         }
       }
       this.emit('load', { pageCount: this.pageCount })
+      this.log('document.open', { files: names, pageCount: this.pageCount })
     })
   }
 
   merge(src: PdfSource | PdfSource[], afterPage?: number): Promise<void> {
     if (this.pageCount === 0) return this.open(src)
     return this.enqueue(async () => {
-      const { pages: added } = await this.loadAll(src)
+      const { pages: added, names } = await this.loadAll(src)
       if (this.destroyed) return
       const pages = [...this.state.doc.pages]
       pages.splice(afterPage ?? pages.length, 0, ...added)
       this.commit({ pages })
       this.set({ selectedPages: added.map((p) => p.id) })
       this.emit('load', { pageCount: this.pageCount })
+      this.log('document.merge', { files: names, pages: this.numbersOf(added.map((p) => p.id)) })
     })
   }
 
@@ -318,14 +346,14 @@ export class EditorCore implements PdfEditor {
       try {
         bytes = await this.readBytes(item)
       } catch (error) {
-        throw this.fail(error, this.t('errFetch', { name }))
+        throw this.fail(error, this.t('errFetch', { name }), 'open')
       }
       try {
         pages.push(...(await this.addSource(bytes, name)))
         names.push(name)
       } catch (error) {
         if (error instanceof PasswordCancelled) throw error
-        throw this.fail(error, this.t('errOpen', { name }))
+        throw this.fail(error, this.t('errOpen', { name }), 'open')
       }
     }
     return { pages, names }
@@ -336,7 +364,11 @@ export class EditorCore implements PdfEditor {
     if (src instanceof ArrayBuffer) return new Uint8Array(src.slice(0))
     if (src instanceof Blob) return new Uint8Array(await src.arrayBuffer())
     const response = await fetch(src, this.options.fetchOptions)
-    if (!response.ok) throw new Error(`HTTP ${response.status} for ${String(src)}`)
+    if (!response.ok) {
+      // Without the query: signed URLs carry secrets there, and this message ends up in logs.
+      const { origin, pathname } = new URL(src, location.href)
+      throw new Error(`HTTP ${response.status} for ${origin}${pathname}`)
+    }
     return new Uint8Array(await response.arrayBuffer())
   }
 
@@ -390,6 +422,9 @@ export class EditorCore implements PdfEditor {
   deletePages(pages: number[]): void {
     this.remove(this.idsOf(pages))
   }
+  duplicatePages(pages: number[]): Promise<void> {
+    return this.duplicate(this.idsOf(pages))
+  }
   movePages(pages: number[], to: number): void {
     const moving = new Set(this.idsOf(pages))
     const rest = this.state.doc.pages.filter((p) => !moving.has(p.id))
@@ -401,6 +436,7 @@ export class EditorCore implements PdfEditor {
       ids.includes(p.id) ? { ...p, rotation: (p.rotation + degrees + 360) % 360 } : p,
     )
     this.commit({ pages })
+    this.log('page.rotate', { pages: this.numbersOf(ids), degrees })
   }
 
   remove(ids: string[]): void {
@@ -412,7 +448,55 @@ export class EditorCore implements PdfEditor {
       this.toast(this.t('errLastPage'))
       return
     }
+    const numbers = this.numbersOf(gone)
     this.commit({ pages: left, annotations: annotations.filter((a) => !gone.has(a.pageId)) })
+    this.log('page.delete', { pages: numbers })
+  }
+
+  async duplicate(ids: string[]): Promise<void> {
+    const withFields = new Set<string>()
+    for (const page of this.state.doc.pages.filter((p) => ids.includes(p.id))) {
+      const items = await (await this.sources.get(page.sourceId)!.pdf.getPage(page.index + 1)).getAnnotations()
+      if (items.some((item) => item.subtype === 'Widget')) withFields.add(page.id)
+    }
+    if (this.destroyed) return
+
+    // Read after waiting: the document may have changed.
+    const { pages, annotations, forms } = this.state.doc
+    const originals = pages.filter((p) => ids.includes(p.id))
+    if (originals.length === 0) return
+
+    // Values belong to a source, so a page with fields gets a source of its own: same file, new
+    // id. Fields that span several of the copied pages stay linked among the copies.
+    const newSources = new Map<string, string>()
+    const newForms = { ...forms }
+    const copies = originals.map((page) => {
+      const copy = { ...page, id: newId() }
+      if (!withFields.has(page.id)) return copy
+      let sourceId = newSources.get(page.sourceId)
+      if (!sourceId) {
+        sourceId = newId()
+        newSources.set(page.sourceId, sourceId)
+        this.sources.set(sourceId, { ...this.sources.get(page.sourceId)!, id: sourceId })
+        if (forms[page.sourceId]) newForms[sourceId] = { ...forms[page.sourceId] }
+      }
+      return { ...copy, sourceId }
+    })
+    const copyOf = new Map(originals.map((page, i) => [page.id, copies[i].id]))
+    const newAnnotations = annotations.flatMap((a) => {
+      const pageId = copyOf.get(a.pageId)
+      return pageId ? [{ ...a, id: newId(), pageId }] : []
+    })
+
+    const at = pages.indexOf(originals.at(-1)!) + 1
+    this.commit({
+      pages: [...pages.slice(0, at), ...copies, ...pages.slice(at)],
+      annotations: [...annotations, ...newAnnotations],
+      forms: newForms,
+    })
+    const copyIds = copies.map((p) => p.id)
+    this.set({ selectedPages: copyIds })
+    this.log('page.duplicate', { pages: this.numbersOf(ids), copies: this.numbersOf(copyIds) })
   }
 
   /** Moves pages in front of `beforeId`, or to the end when it is null. */
@@ -422,7 +506,10 @@ export class EditorCore implements PdfEditor {
     const at = beforeId ? rest.findIndex((p) => p.id === beforeId) : rest.length
     if (at < 0) return
     const pages = [...rest.slice(0, at), ...all.filter((p) => moving.has(p.id)), ...rest.slice(at)]
-    if (pages.some((p, i) => p !== all[i])) this.commit({ pages })
+    if (pages.every((p, i) => p === all[i])) return
+    const numbers = this.numbersOf(moving)
+    this.commit({ pages })
+    this.log('page.move', { pages: numbers, to: at + 1 })
   }
 
   /** Moves the selection by one position. */
@@ -478,17 +565,30 @@ export class EditorCore implements PdfEditor {
 
   addAnnotation(annotation: Annotation, key: string | null = null): void {
     this.commit({ annotations: [...this.state.doc.annotations, annotation] }, key)
+    this.logAnnotation('annotation.add', annotation)
+  }
+
+  private logAnnotation(
+    name: 'annotation.add' | 'annotation.update' | 'annotation.remove',
+    { type, pageId }: Annotation,
+  ): void {
+    this.log(name, { type, page: this.numbersOf([pageId])[0] })
   }
 
   updateAnnotation(id: string, patch: Partial<Annotation>, key: string | null = null): void {
     const annotations = this.state.doc.annotations.map((a) =>
       a.id === id ? ({ ...a, ...patch } as Annotation) : a,
     )
-    this.commit({ annotations }, key)
+    const isNew = this.commit({ annotations }, key)
+    const changed = annotations.find((a) => a.id === id)
+    if (isNew && changed) this.logAnnotation('annotation.update', changed)
   }
 
   removeAnnotation(id: string): void {
+    const removed = this.state.doc.annotations.find((a) => a.id === id)
+    if (!removed) return
     this.commit({ annotations: this.state.doc.annotations.filter((a) => a.id !== id) })
+    this.logAnnotation('annotation.remove', removed)
   }
 
   /**
@@ -532,23 +632,26 @@ export class EditorCore implements PdfEditor {
   /** Puts a placed signature on every page, in the same spot. One undo step. */
   signAllPages(id: string): void {
     const annotations = this.spread(id)
-    if (annotations) this.commit({ annotations })
+    if (!annotations) return
+    this.commit({ annotations })
+    this.log('signature.apply-all', { pages: this.state.doc.pages.map((_, i) => i + 1) })
   }
 
   removeSignatureGroup(groupId: string): void {
-    this.commit({
-      annotations: this.state.doc.annotations.filter(
-        (a) => a.type !== 'signature' || a.groupId !== groupId,
-      ),
-    })
+    const { annotations } = this.state.doc
+    const inGroup = (a: Annotation) => a.type === 'signature' && a.groupId === groupId
+    const pages = this.numbersOf(annotations.filter(inGroup).map((a) => a.pageId))
+    this.commit({ annotations: annotations.filter((a) => !inGroup(a)) })
+    this.log('signature.remove-all', { pages })
   }
 
   setField(sourceId: string, name: string, value: FieldValue): void {
     const { forms } = this.state.doc
-    this.commit(
+    const isNew = this.commit(
       { forms: { ...forms, [sourceId]: { ...forms[sourceId], [name]: value } } },
       `field:${sourceId}:${name}`,
     )
+    if (isNew) this.log('form.change', { fields: [name] })
   }
 
   async setFormValues(values: Record<string, string | string[] | boolean>): Promise<void> {
@@ -568,6 +671,7 @@ export class EditorCore implements PdfEditor {
     }
     if (unknown.size > 0) throw new Error(`Unknown form fields: ${[...unknown].join(', ')}`)
     this.commit({ forms })
+    this.log('form.change', { fields: Object.keys(values) })
   }
 
   // ---- output ----
@@ -627,7 +731,7 @@ export class EditorCore implements PdfEditor {
       await job()
       return true
     } catch (error) {
-      this.fail(error, message)
+      this.fail(error, message, busy)
       return false
     } finally {
       await shown
@@ -642,6 +746,7 @@ export class EditorCore implements PdfEditor {
       await this.options.onSave?.({ name: `${this.fileName}.pdf`, blob })
       this.savedDoc = doc // edits made while saving stay dirty
       this.emit('change', { pageCount: this.pageCount, dirty: this.dirty })
+      this.log('document.save', { file: `${this.fileName}.pdf`, size: blob.size })
     })
     // Don't cover a warning about something that could not be written.
     if (saved && this.state.toast?.tone !== 'error') this.toast(this.t('saved'), 'info')
@@ -650,7 +755,10 @@ export class EditorCore implements PdfEditor {
 
   download(name: string, flattenForms: boolean): Promise<boolean> {
     return this.run('export', this.t('errExport'), async () => {
-      downloadBlob(await this.export({ flattenForms }), `${withoutExtension(name) || 'document'}.pdf`)
+      const file = `${withoutExtension(name) || 'document'}.pdf`
+      const blob = await this.export({ flattenForms })
+      downloadBlob(blob, file)
+      this.log('document.download', { file, size: blob.size })
     })
   }
 
@@ -669,6 +777,7 @@ export class EditorCore implements PdfEditor {
         const zip = zipSync(entries, { level: 0 })
         downloadBlob(new Blob([zip as BlobPart], { type: 'application/zip' }), `${this.fileName}.zip`)
       }
+      this.log('document.split', { files: files.map((f) => f.name) })
     })
   }
 
@@ -687,7 +796,8 @@ export class EditorCore implements PdfEditor {
     this.destroyed = true
     this.onDestroy?.()
     this.assetUrls.forEach((url) => URL.revokeObjectURL(url))
-    this.sources.forEach((source) => void source.pdf.loadingTask.destroy())
+    // Duplicated form pages share one open file between sources.
+    new Set([...this.sources.values()].map((s) => s.pdf)).forEach((pdf) => void pdf.loadingTask.destroy())
     this.sources.clear()
     this.assets.clear()
     this.listeners.clear()
@@ -702,7 +812,9 @@ function withoutExtension(name: string): string {
 function sourceName(src: PdfSource): string {
   if (src instanceof File) return src.name
   if (typeof src === 'string' || src instanceof URL) {
-    const last = new URL(src, location.href).pathname.split('/').at(-1)
+    const url = new URL(src, location.href)
+    if (url.protocol === 'data:') return 'document.pdf' // the path would be file content
+    const last = url.pathname.split('/').at(-1)
     try {
       return decodeURIComponent(last || 'document.pdf')
     } catch {

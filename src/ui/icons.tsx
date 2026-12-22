@@ -17,6 +17,7 @@ const PATHS = {
   download: 'M10 3v9M6 9l4 4 4-4M4 17h12',
   rotateLeft: 'M4 4v4h4M4.500 8a6.500 6.500 0 11-1 4',
   rotateRight: 'M16 4v4h-4M15.500 8a6.500 6.500 0 101 4',
+  duplicate: 'M7 7h10v10H7zM13 7V3H3v10h4',
   delete: 'M4 6h12M8 6V4h4v2M6 6l.700 11h6.600L14 6',
   up: 'M10 16V4M5 9l5-5 5 5',
   down: 'M10 4v12M5 11l5 5 5-5',

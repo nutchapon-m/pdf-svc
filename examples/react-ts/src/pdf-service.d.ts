@@ -11,6 +11,33 @@ export type ToolName = 'select' | 'text' | 'signature' | 'image' | 'highlight'
 /** Language of the editor's menus and messages. */
 export type Locale = 'th' | 'en'
 
+/** Look of the editor. Anything left out keeps its default. Never affects the PDF itself. */
+export interface Theme {
+  /** Main buttons, selection and focus. Any CSS colour, like the other colours here. */
+  primary?: string
+  /** Text on top of `primary`. Default: white. */
+  onPrimary?: string
+  text?: string
+  mutedText?: string
+  border?: string
+  /** Toolbar, dialogs and inputs. */
+  surface?: string
+  /** Area behind the pages. */
+  background?: string
+  danger?: string
+  /** Corner radius of buttons and inputs, e.g. "0px"; larger boxes scale with it. Default: "6px". */
+  radius?: string
+  /** Font of the menus. Load it in your page; text placed on the PDF always uses Sarabun. */
+  fontFamily?: string
+  /** Scrollbars and native controls. Set "dark" when `surface` is dark. */
+  colorScheme?: 'light' | 'dark'
+  /**
+   * Extra CSS rules for anything the options above don't cover, applied inside the editor only.
+   * Class names may change between versions, so pin an exact version if you use this.
+   */
+  css?: string
+}
+
 export type Feature =
   | 'open'
   | 'merge'
@@ -32,7 +59,50 @@ export interface ExportOptions {
   flattenForms?: boolean
 }
 
+/** What each logged action reports. Page numbers are 1-based. */
+export interface Activities {
+  'document.open': { files: string[]; pageCount: number }
+  'document.merge': { files: string[]; pages: number[] }
+  /** `onSave` finished without an error. */
+  'document.save': { file: string; size: number }
+  'document.download': { file: string; size: number }
+  'document.split': { files: string[] }
+  'page.rotate': { pages: number[]; degrees: number }
+  /** Numbers the pages had before they were deleted or moved. */
+  'page.delete': { pages: number[] }
+  /** `copies`: where the new pages are now. */
+  'page.duplicate': { pages: number[]; copies: number[] }
+  'page.move': { pages: number[]; to: number }
+  'annotation.add': { type: AnnotationType; page: number }
+  /** Moved, resized or edited. One event per gesture, not per keystroke. */
+  'annotation.update': { type: AnnotationType; page: number }
+  'annotation.remove': { type: AnnotationType; page: number }
+  'signature.apply-all': { pages: number[] }
+  'signature.remove-all': { pages: number[] }
+  /** Names only: the values may be personal data. */
+  'form.change': { fields: string[] }
+  'history.undo': Record<string, never>
+  'history.redo': Record<string, never>
+  error: { operation: 'open' | 'save' | 'export' | 'render'; message: string }
+}
+
+export type AnnotationType = 'text' | 'signature' | 'image' | 'highlight'
+
+/** Something the user (or your code) did, ready to be stored as JSON. */
+export type ActivityEvent = {
+  [K in keyof Activities]: {
+    name: K
+    /** ISO 8601, from the user's clock. */
+    time: string
+    /** Name of the open document, without ".pdf". */
+    document: string
+    detail: Activities[K]
+  }
+}[keyof Activities]
+
 export interface EditorEvents {
+  /** Every action, for logs and audit trails. */
+  activity: ActivityEvent
   /** A document was opened or pages were added. */
   load: { pageCount: number }
   /** Pages, annotations or form values changed, or the document was saved. */
@@ -55,7 +125,9 @@ export interface EditorOptions {
   features?: Feature[]
   /** View only: no editing tools and form fields are locked. */
   readOnly?: boolean
-  /** Any CSS colour. */
+  /** Change it later with `setTheme`. */
+  theme?: Theme
+  /** Short for `theme.primary`. */
   primaryColor?: string
   /** Passed to fetch() when `src` is a URL, e.g. auth headers or credentials. */
   fetchOptions?: RequestInit
@@ -68,6 +140,8 @@ export interface EditorOptions {
   onLoad?: (event: EditorEvents['load']) => void
   onChange?: (event: EditorEvents['change']) => void
   onError?: (event: EditorEvents['error']) => void
+  /** Every action, for logs. Holds no form values, typed text or signature images. */
+  onActivity?: (event: ActivityEvent) => void
 }
 
 /** Page numbers are 1-based everywhere in this API. */
@@ -81,6 +155,11 @@ export interface PdfEditor {
   merge(src: PdfSource | PdfSource[], afterPage?: number): Promise<void>
   rotatePages(pages: number[], degrees: 90 | 180 | 270 | -90): void
   deletePages(pages: number[]): void
+  /**
+   * Copies pages with everything placed on them, right after the last one given. Form fields on
+   * the copies are separate: filling one does not change the other.
+   */
+  duplicatePages(pages: number[]): Promise<void>
   /** Moves pages, keeping their relative order, so that the first lands on position `to`. */
   movePages(pages: number[], to: number): void
   /** The edited document. */
@@ -94,6 +173,8 @@ export interface PdfEditor {
   setTool(tool: ToolName): void
   /** Switches the language in place: the document, edits and undo history are untouched. */
   setLocale(locale: Locale): void
+  /** Replaces the whole theme in place; `{}` goes back to the default look. */
+  setTheme(theme: Theme): void
   on<K extends keyof EditorEvents>(event: K, handler: (event: EditorEvents[K]) => void): () => void
   /** Removes the editor from the page and frees its memory. */
   destroy(): void

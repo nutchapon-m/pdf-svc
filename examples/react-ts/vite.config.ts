@@ -10,8 +10,10 @@ const fakeBackend: Plugin = {
       res.setHeader('Content-Type', 'application/pdf')
       createReadStream(new URL('../../demo/sample.pdf', import.meta.url)).pipe(res)
     })
-    middlewares.use('/api/documents', (req, res) => {
-      req.resume().on('end', () => {
+    middlewares.use('/api', (req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk)).on('end', () => {
+        if (req.url === '/logs') console.log('log', Buffer.concat(chunks).toString())
         res.statusCode = 204
         res.end()
       })

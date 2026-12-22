@@ -63,6 +63,7 @@ VITE_PDF_SERVICE_URL=https://YOUR-CDN/v1/pdf-service.js
 ```tsx
 <PdfViewer
   src="/files/contract.pdf"
+  theme={{ primary: '#7a2e8e', radius: '14px' }}
   locale={language} // 'th' | 'en' เปลี่ยนได้ตลอด งานที่แก้ไว้ยังอยู่
   onChange={(e) => setDirty(e.dirty)}
   onSave={async ({ blob }) => {
@@ -93,22 +94,84 @@ VITE_PDF_SERVICE_URL=https://YOUR-CDN/v1/pdf-service.js
 | `features` | เลือกเฉพาะที่ต้องการ: `open merge split pages text signature image highlight download` |
 | `readOnly` | ดูอย่างเดียว |
 | `locale` | ภาษา `'th'` (ค่าเริ่มต้น) หรือ `'en'` เปลี่ยนทีหลังด้วย `editor.setLocale()` |
-| `primaryColor` | สีหลัก |
+| `theme` | สี มุมโค้ง ฟอนต์ และ CSS เพิ่มเติม ดู[ปรับหน้าตา](#ปรับหน้าตา) |
 | `fetchOptions` | header หรือ credentials ตอนโหลด `src` |
 | `onSave`, `onSplit` | รับไฟล์ผลลัพธ์ ถ้าไม่ใส่ `onSplit` จะดาวน์โหลดเป็น zip |
 | `onLoad`, `onChange`, `onError` | event |
+| `onActivity` | ทุกการกระทำ สำหรับเก็บ log ดู[เก็บ log](#เก็บ-log) |
 
 ```js
 await editor.merge(fileInput.files[0], 0)      // แทรกไว้หน้าแรก
 editor.rotatePages([2], 90)
 editor.deletePages([3])
 editor.movePages([5, 6], 1)
+await editor.duplicatePages([2])                // สำเนาอยู่ถัดจากหน้า 2
 await editor.setFormValues({ fullName: 'สมชาย', accept: true })
 const blob = await editor.export({ flattenForms: true })
 const files = await editor.split('1-3, 5, 8-') // สามไฟล์
 editor.setLocale('en')                         // เปลี่ยนภาษาทันที งานที่แก้ไว้ยังอยู่
 editor.destroy()
 ```
+
+### ปรับหน้าตา
+
+```js
+PDFService.create({
+  target: '#pdf',
+  theme: {
+    primary: '#7a2e8e',
+    radius: '14px',
+    fontFamily: 'Kanit', // เว็บต้องโหลดฟอนต์เอง
+    css: '.toolbar { padding: 10px 14px; }',
+  },
+})
+editor.setTheme({ primary: '#0057b8' }) // เปลี่ยนทีหลัง (แทนที่ทั้งชุด) งานที่แก้ไว้ยังอยู่
+```
+
+| ค่า | ใช้กับ |
+| --- | --- |
+| `primary`, `onPrimary` | ปุ่มหลักและสิ่งที่เลือก, ตัวอักษรบนสีหลัก |
+| `text`, `mutedText`, `border`, `danger` | ตัวอักษร ตัวอักษรรอง เส้นขอบ ปุ่มลบและข้อผิดพลาด |
+| `surface`, `background` | แถบเครื่องมือกับหน้าต่างย่อย, พื้นหลังรอบหน้าเอกสาร |
+| `radius`, `fontFamily` | มุมโค้ง, ฟอนต์ของเมนู |
+| `colorScheme` | ใส่ `'dark'` เมื่อ `surface` เป็นสีเข้ม |
+| `css` | CSS เพิ่มเติมที่มีผลเฉพาะใน editor |
+
+CSS ของเว็บเข้าไม่ถึงใน editor จึงต้องส่งผ่าน `theme` เท่านั้น ชื่อ class ที่ใช้ใน `css` อาจเปลี่ยนเมื่อออกเวอร์ชันใหม่ ถ้าใช้ควรล็อกเวอร์ชันใน URL ธีมไม่มีผลกับไฟล์ PDF
+
+### เก็บ log
+
+`onActivity` ถูกเรียกทุกครั้งที่มีการกระทำ แปลงเป็น JSON แล้วเก็บได้เลย
+
+```js
+onActivity(event) {
+  navigator.sendBeacon('/api/logs', JSON.stringify({ ...event, userId, documentId }))
+}
+// { name: 'page.rotate', time: '2026-01-31T04:05:06.789Z', document: 'contract', detail: { pages: [2], degrees: 90 } }
+```
+
+| `name` | เกิดเมื่อ |
+| --- | --- |
+| `document.open` `document.merge` | เปิดหรือรวมไฟล์สำเร็จ |
+| `document.save` `document.download` `document.split` | บันทึก (`onSave` สำเร็จ) ดาวน์โหลด แยกไฟล์ |
+| `page.rotate` `page.delete` `page.move` `page.duplicate` | จัดการหน้า |
+| `annotation.add` `annotation.update` `annotation.remove` | ข้อความ ลายเซ็น รูป ไฮไลต์ |
+| `signature.apply-all` `signature.remove-all` | ลายเซ็นทุกหน้า |
+| `form.change` | กรอกฟอร์ม (ชื่อช่อง ไม่มีค่าที่กรอก) |
+| `history.undo` `history.redo` | เลิกทำ ทำซ้ำ |
+| `error` | เปิด บันทึก สร้างไฟล์ หรือแสดงผลไม่สำเร็จ |
+
+- รายละเอียดใน `detail` ของแต่ละชื่ออยู่ที่ `Activities` ใน [src/api.ts](src/api.ts)
+- ไม่มีค่าที่กรอก ข้อความที่พิมพ์ หรือรูปลายเซ็น แต่มี**ชื่อไฟล์** ซึ่งอาจเป็นข้อมูลส่วนบุคคล
+- การลากหรือพิมพ์ต่อเนื่องนับเป็นหนึ่ง event การเรียกผ่าน API เช่น `editor.rotatePages()` ก็ถูกบันทึก ยกเว้น `export()` และ `split()`
+- event มาจาก browser ของผู้ใช้ จึงปลอมได้ ถ้าใช้เป็นหลักฐานทางกฎหมาย ให้ server บันทึกเวลาและตัวตนเอง
+
+### ทำสำเนาหน้า
+
+เลือกหน้าในแผงด้านซ้ายแล้วกด **ทำสำเนา** สำเนาจะต่อท้ายหน้าที่เลือก พร้อมข้อความ ลายเซ็น รูป ไฮไลต์ และค่าในฟอร์มของหน้านั้น หลังจากนั้นสำเนากับต้นฉบับแก้แยกกัน
+
+- ช่องฟอร์มของสำเนาจะมีชื่อใหม่ในไฟล์ที่บันทึก เช่น `fullName_2`
+- `setFormValues()` ใส่ค่าให้ทุกหน้าที่มีช่องชื่อเดิม รวมถึงสำเนา
 
 ### ลายเซ็นทุกหน้า
 

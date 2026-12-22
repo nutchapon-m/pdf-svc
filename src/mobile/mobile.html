@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <!-- maximum-scale: iOS would otherwise zoom the whole page when an input gets focus. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content" />
+    <!-- Only talks to its own CDN, so a document cannot be sent anywhere from here. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src blob:" />
+    <title>PDF</title>
+    <link rel="stylesheet" href="./mobile.css" />
+  </head>
+  <body>
+    <div id="pdf"></div>
+    <script src="./pdf-service.js"></script>
+    <script src="./mobile.js"></script>
+  </body>
+</html>

@@ -4,6 +4,7 @@
  *   dist/1.0.0/pdf-service.js   exact version, never changes
  *   dist/1.0.0/editor-*.js …    downloaded by the script on first use
  *   dist/v1/pdf-service.js      small pointer to the newest 1.x
+ *   dist/v1/mobile.html         the editor (also in the exact version) as a page, for WebViews in mobile apps
  */
 import { cp, copyFile, mkdir, readFile, rm } from 'node:fs/promises'
 import react from '@vitejs/plugin-react'
@@ -35,23 +36,30 @@ const result = await build({
 })
 const entry = result.output.find((chunk) => chunk.isEntry).fileName
 
-async function buildLoader(outDir, entryPath) {
+async function buildScript(outDir, input, name, define) {
   await build({
     configFile: false,
     logLevel: 'warn',
-    define: { __VERSION__: JSON.stringify(version), __ENTRY__: JSON.stringify(entryPath) },
+    define,
     build: {
       outDir,
       emptyOutDir: false,
       target: 'es2020',
       modulePreload: false,
-      rolldownOptions: {
-        input: 'src/loader.ts',
-        output: { format: 'iife', entryFileNames: 'pdf-service.js' },
-      },
+      rolldownOptions: { input, output: { format: 'iife', entryFileNames: name } },
     },
   })
+}
+
+async function buildLoader(outDir, entryPath) {
+  await buildScript(outDir, 'src/loader.ts', 'pdf-service.js', {
+    __VERSION__: JSON.stringify(version),
+    __ENTRY__: JSON.stringify(entryPath),
+  })
   await copyFile('src/api.ts', `${outDir}/pdf-service.d.ts`)
+  // The page that mobile apps open in a WebView.
+  await buildScript(outDir, 'src/mobile/mobile.ts', 'mobile.js')
+  for (const file of ['mobile.html', 'mobile.css']) await copyFile(`src/mobile/${file}`, `${outDir}/${file}`)
 }
 await buildLoader(dir, `./${entry}`)
 await buildLoader(`dist/${major}`, `../${version}/${entry}`)

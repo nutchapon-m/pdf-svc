@@ -180,7 +180,7 @@ export function ToolOptions() {
             editor.set({ highlightColor: color })
             if (active) editor.updateAnnotation(active.id, { color })
           }} />
-        {!active && <span>{t('highlightHint')}</span>}
+        {!active && <span>{t(matchMedia('(pointer: coarse)').matches ? 'highlightTouchHint' : 'highlightHint')}</span>}
       </div>
     )
   }

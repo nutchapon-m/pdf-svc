@@ -4,6 +4,9 @@ import { totalRotation } from '../core/geometry'
 import type { PageRef } from '../engine/types'
 import { useEditor } from './context'
 
+/** While zooming, the old bitmap is stretched; drawing every step would be wasted work. */
+const SETTLE_MS = 120
+
 /** iOS Safari refuses larger canvases. */
 const MAX_PIXELS = 16_000_000
 
@@ -51,13 +54,18 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
       // Swap only when finished, so zooming doesn't flash white.
       if (!cancelled) container.replaceChildren(canvas)
     }
-    render().catch((error: unknown) => {
-      if (!cancelled && !(error instanceof RenderingCancelledException)) {
-        console.error('[pdf-service] page render failed', error)
-      }
-    })
+    const timer = setTimeout(
+      () =>
+        render().catch((error: unknown) => {
+          if (!cancelled && !(error instanceof RenderingCancelledException)) {
+            console.error('[pdf-service] page render failed', error)
+          }
+        }),
+      container.firstChild ? SETTLE_MS : 0,
+    )
     return () => {
       cancelled = true
+      clearTimeout(timer)
       stop?.()
     }
   }, [editor, sourceId, index, rotation, scale, active, hideFields])

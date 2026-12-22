@@ -5,6 +5,7 @@ import { LINE_HEIGHT, type Annotation, type PageRef, type TextAnnotation } from 
 import { useEditor, useUi } from './context'
 import { boxStyle, layerStyle, textPatch } from './layout'
 import { Icon } from './icons'
+import { useOnPinch } from './usePinch'
 
 function Content({ a, scale }: { a: Annotation; scale: number }) {
   const editor = useEditor()
@@ -65,8 +66,15 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
   const editing = useUi((s) => s.editingText === a.id)
   const drag = useRef<{ x: number; y: number; start: Annotation; mode: 'move' | 'resize' } | null>(null)
 
+  /** The tap that is going on started on this item while it was already selected. */
+  const again = useRef(false)
+
   const begin = (mode: 'move' | 'resize') => (e: PointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || editing) return
+    if (e.button !== 0 || !e.isPrimary || editing) return
+    const touch = e.pointerType === 'touch'
+    again.current = touch && selected
+    // A finger on an unselected item may be scrolling past it; a tap selects, see onClick.
+    if (touch && !selected) return
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     editor.set({ selectedAnnotation: a.id })
@@ -107,6 +115,13 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
     if (drag.current) editor.endGesture()
     drag.current = null
   }
+  useOnPinch(end)
+  const onClick = () => {
+    if (editing || editor.state.tool !== 'select') return
+    editor.set({ selectedAnnotation: a.id })
+    // Double-tap is unreliable in WebViews, so a tap on selected text edits it.
+    if (again.current && a.type === 'text') editor.set({ editingText: a.id })
+  }
   const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: end }
 
   return (
@@ -115,6 +130,7 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
       style={boxStyle(a, scale)}
       data-annotation={a.id}
       onPointerDown={begin('move')}
+      onClick={onClick}
       onDoubleClick={() => a.type === 'text' && editor.set({ editingText: a.id })}
       {...handlers}
     >
@@ -127,6 +143,7 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
             aria-label={editor.t('delete')}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
+              e.stopPropagation()
               // This button is about to disappear; keep keyboard focus inside the editor.
               e.currentTarget.closest<HTMLElement>('.app')?.focus({ preventScroll: true })
               editor.removeAnnotation(a.id)
@@ -134,7 +151,7 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
           >
             <Icon name="close" />
           </button>
-          <span className="handle resize" onPointerDown={begin('resize')} {...handlers} />
+          <span className="handle resize" onClick={(e) => e.stopPropagation()} onPointerDown={begin('resize')} {...handlers} />
         </>
       )}
     </div>

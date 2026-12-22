@@ -77,6 +77,43 @@ VITE_PDF_SERVICE_URL=https://YOUR-CDN/v1/pdf-service.js
 
 ลองรันตัวอย่าง: `pnpm demo` ค้างไว้ แล้วเปิดอีก terminal รัน `pnpm example:react` เข้าที่ http://localhost:4175
 
+### แอปมือถือ (Flutter)
+
+แอปเปิดหน้า `https://YOUR-CDN/v1/mobile.html` ใน WebView ส่ง PDF เข้าไปเป็น bytes และรับไฟล์ที่แก้แล้วกลับมาเป็น bytes แอปโหลดและอัปโหลดไฟล์เองด้วย HTTP client ที่มีอยู่ token จึงไม่เข้าไปใน WebView และเซิร์ฟเวอร์ไม่ต้องเปิด CORS
+
+คัดลอก [pdf_editor_view.dart](examples/flutter/lib/pdf_editor_view.dart) ไปไว้ในโปรเจกต์ แล้วเพิ่ม package:
+
+```bash
+flutter pub add webview_flutter webview_flutter_android file_selector
+```
+
+```dart
+PdfEditorView(
+  pageUrl: Uri.parse('https://YOUR-CDN/v1/mobile.html'),
+  bytes: pdfBytes,
+  fileName: 'contract.pdf',
+  onSave: (name, bytes) async => api.upload(name, bytes), // throw ถ้าไม่สำเร็จ งานจะยังอยู่
+  onDirtyChanged: (dirty) => setState(() => _dirty = dirty),
+)
+```
+
+- ใส่ในกล่องที่มีขนาดแน่นอน เช่น `body` ของ `Scaffold` และเตือนก่อนออกเมื่อยังไม่บันทึกด้วย `PopScope` ตาม [main.dart](examples/flutter/lib/main.dart)
+- ไม่มีปุ่มเปิดไฟล์ แยกไฟล์ และดาวน์โหลด เพราะ WebView ดาวน์โหลดไฟล์เองไม่ได้
+- **iOS:** เพิ่ม `NSCameraUsageDescription` ใน `ios/Runner/Info.plist` ไม่อย่างนั้นแอปจะปิดตัวเมื่อผู้ใช้เลือกถ่ายรูป
+- **Android:** ต้องมีสิทธิ์ `android.permission.INTERNET` ใน `android/app/src/main/AndroidManifest.xml`
+- ถ้า iOS ปิดหน้าเว็บเพราะแรมหมด editor จะเปิดไฟล์เดิมใหม่ งานที่ยังไม่บันทึกจะหาย
+
+ลองรันตัวอย่าง: `pnpm demo` ค้างไว้ แล้วเปิดอีก terminal
+
+```bash
+cd examples/flutter
+flutter create --platforms=ios,android .
+adb reverse tcp:4173 tcp:4173   # เฉพาะ Android
+flutter run
+```
+
+ตัวอย่างใช้ `http://localhost` ซึ่งระบบบล็อกไว้ ตอนพัฒนาให้เพิ่ม `android:usesCleartextTraffic="true"` ใน `<application>` ของ `android/app/src/debug/AndroidManifest.xml` และ `NSAllowsLocalNetworking` ใต้ `NSAppTransportSecurity` ใน `Info.plist` ถ้าใช้ iPhone เครื่องจริง ให้ deploy ขึ้น https แล้วรันด้วย `--dart-define=PDF_SERVICE_URL=https://YOUR-CDN/v1/mobile.html`
+
 ### เลือก URL
 
 | URL | ใช้เมื่อ |
@@ -173,6 +210,13 @@ onActivity(event) {
 - ช่องฟอร์มของสำเนาจะมีชื่อใหม่ในไฟล์ที่บันทึก เช่น `fullName_2`
 - `setFormValues()` ใส่ค่าให้ทุกหน้าที่มีช่องชื่อเดิม รวมถึงสำเนา
 
+### จอสัมผัส
+
+- **สองนิ้ว** ซูมและเลื่อนหน้าได้ทุกโหมด ซูมเฉพาะเอกสาร ไม่ใช่ทั้งเว็บ
+- **หนึ่งนิ้ว** เลื่อนหน้า ยกเว้นโหมดไฮไลต์ที่ใช้ลากทับข้อความ
+- แตะข้อความ ลายเซ็น หรือรูปเพื่อเลือกก่อน แล้วจึงลากหรือย่อขยาย แตะข้อความที่เลือกอยู่อีกครั้งเพื่อแก้
+- บน iOS Safari หน้าเว็บอาจซูมเองเมื่อแตะช่องฟอร์มที่ตัวอักษรเล็กกว่า 16px หน้า `mobile.html` สำหรับแอปปิดการซูมนี้ไว้แล้ว
+
 ### ลายเซ็นทุกหน้า
 
 วางลายเซ็นบนหน้าใดหน้าหนึ่ง จัดตำแหน่งและขนาด แล้วกด **วางลายเซ็นนี้ทุกหน้า** ในแถบใต้เครื่องมือ (แสดงเมื่อเลือกลายเซ็นอยู่และเอกสารมีมากกว่าหนึ่งหน้า)
@@ -207,6 +251,7 @@ pnpm demo    # build แล้วเปิด CDN ที่ :4173 และเ�
 | `src/engine/` | สร้าง PDF ผลลัพธ์ ไม่ผูกกับ UI |
 | `src/core/` | สถานะ undo และการเปิดไฟล์ |
 | `src/ui/` | หน้าจอ (React ใน Shadow DOM) |
+| `src/mobile/` | หน้าที่แอปมือถือเปิดใน WebView |
 
 ## Deploy
 

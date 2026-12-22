@@ -14,7 +14,6 @@ export function Sidebar() {
   const pages = useUi((s) => s.doc.pages)
   const selected = useUi((s) => s.selectedPages)
   const current = useUi((s) => s.currentPage)
-  const busy = useUi((s) => s.busy)
   const anchor = useRef<string | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
   const canEdit = editor.has('pages')
@@ -52,7 +51,7 @@ export function Sidebar() {
   }
 
   const action = (icon: IconName, label: string, run: () => void) => (
-    <button type="button" title={label} aria-label={label} onClick={run} disabled={!!busy || selected.length === 0}>
+    <button type="button" title={label} aria-label={label} onClick={run} disabled={selected.length === 0}>
       <Icon name={icon} />
     </button>
   )

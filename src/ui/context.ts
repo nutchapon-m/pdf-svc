@@ -6,6 +6,8 @@ export const EditorContext = createContext<EditorCore | null>(null)
 export function useEditor(): EditorCore {
   const editor = useContext(EditorContext)
   if (!editor) throw new Error('EditorContext is missing')
+  // `editor.t` changes with the language, so everything that can call it re-renders with it.
+  useSyncExternalStore(editor.subscribe, () => editor.state.locale)
   return editor
 }
 

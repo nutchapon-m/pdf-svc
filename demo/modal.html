@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>เว็บตัวอย่าง: PDF ใน modal</title>
+    <link rel="stylesheet" href="/modal.css" />
+  </head>
+  <body>
+    <h1>รายการเอกสาร</h1>
+    <p>ใบคำขอใช้บริการ <button id="open">เปิดแก้ไข</button></p>
+    <a href="/">ดูตัวอย่างแบบเต็มหน้า</a>
+
+    <dialog id="modal" aria-labelledby="modal-title">
+      <header>
+        <h2 id="modal-title">ใบคำขอใช้บริการ</h2>
+        <button id="close">ปิด</button>
+      </header>
+      <div id="unsaved" role="alert" hidden>
+        มีงานที่ยังไม่ได้บันทึก
+        <button id="stay">แก้ไขต่อ</button>
+        <button id="discard">ปิดโดยไม่บันทึก</button>
+      </div>
+      <div id="pdf"></div>
+    </dialog>
+
+    <script src="http://localhost:4173/v1/pdf-service.js"></script>
+    <script src="/modal.js"></script>
+  </body>
+</html>

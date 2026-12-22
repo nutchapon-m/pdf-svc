@@ -126,7 +126,11 @@ export function AnnotationView({ a, page, scale }: { a: Annotation; page: PageRe
             className="handle remove"
             aria-label={editor.t('delete')}
             onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => editor.removeAnnotation(a.id)}
+            onClick={(e) => {
+              // This button is about to disappear; keep keyboard focus inside the editor.
+              e.currentTarget.closest<HTMLElement>('.app')?.focus({ preventScroll: true })
+              editor.removeAnnotation(a.id)
+            }}
           >
             <Icon name="close" />
           </button>
@@ -161,7 +165,6 @@ function TextEditor({ a, scale }: { a: TextAnnotation; scale: number }) {
       aria-label={editor.t('text')}
       onPointerDown={(e) => e.stopPropagation()}
       onChange={(e) => editor.updateAnnotation(a.id, textPatch(a, { text: e.target.value }), `text:${a.id}`)}
-      onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.blur()}
       onBlur={finish}
     />
   )

@@ -1,9 +1,10 @@
+import type { MouseEvent } from 'react'
 import { importImage } from '../core/resources'
-import type { Annotation } from '../engine/types'
+import type { Annotation, ImageAnnotation } from '../engine/types'
 import { textPatch } from './layout'
 import { useEditor, useUi } from './context'
 import { FileButton, Swatches } from './dialogs'
-import { Icon, type IconName } from './icons'
+import { Icon, Spinner, type IconName } from './icons'
 
 const PDF = 'application/pdf,.pdf'
 const TEXT_COLORS = ['#1a1a1a', '#1747b5', '#c22f2f', '#1d7a46']
@@ -104,18 +105,50 @@ export function Toolbar({ scale }: { scale: number }) {
         </button>
         {iconButton('plus', t('zoomIn'), () => editor.set({ zoom: Math.min(scale * 1.2, 6) }), !hasDoc)}
         {editor.has('download') && (
-          <button type="button" title={t('download')} disabled={!hasDoc || !!busy}
+          <button type="button" title={t('download')} disabled={!hasDoc}
             onClick={() => editor.set({ dialog: 'download' })}>
             {label('download', t('download'))}
           </button>
         )}
         {editor.options.onSave && !editor.options.readOnly && (
-          <button type="button" className="primary" title={t('save')} disabled={!hasDoc || !!busy}
+          <button type="button" className="primary" title={t(busy === 'save' ? 'saving' : 'save')}
+            aria-busy={busy === 'save'} disabled={!hasDoc}
             onClick={() => void editor.save()}>
-            {label('save', t(busy === 'save' ? 'saving' : 'save'))}
+            {busy === 'save' ? <Spinner /> : <Icon name="save" />}
+            <span>{t('save')}</span>
           </button>
         )}
       </div>
+    </div>
+  )
+}
+
+function SignatureOptions({ a }: { a: ImageAnnotation }) {
+  const editor = useEditor()
+  const { t } = editor
+  const { pages, annotations } = useUi((s) => s.doc)
+  const { groupId } = a
+  const copies = annotations.filter((x) => x.type === 'signature' && groupId && x.groupId === groupId)
+  const shared = copies.length > 1
+  const run = (action: () => void) => (e: MouseEvent<HTMLElement>) => {
+    // The clicked button may disappear; keep keyboard focus inside the editor.
+    e.currentTarget.closest<HTMLElement>('.app')?.focus({ preventScroll: true })
+    action()
+  }
+  return (
+    <div className="options">
+      {editor.canSignAllPages(a.id) ? (
+        <button type="button" className="outlined" onClick={run(() => editor.signAllPages(a.id))}>
+          {t(shared ? 'signSync' : 'signAll')}
+        </button>
+      ) : (
+        <span role="status">{t('signedAll', { n: pages.length })}</span>
+      )}
+      {shared && groupId && (
+        <button type="button" className="outlined" onClick={run(() => editor.removeSignatureGroup(groupId))}>
+          {t('signRemoveAll')}
+        </button>
+      )}
     </div>
   )
 }
@@ -132,6 +165,7 @@ export function ToolOptions() {
     s.doc.annotations.find((a) => a.id === s.selectedAnnotation),
   )
 
+  const pageCount = useUi((s) => s.doc.pages.length)
   const fileName = useUi((s) => (s.doc.pages.length ? editor.fileName : ''))
 
   if (editor.options.readOnly) return null
@@ -177,6 +211,8 @@ export function ToolOptions() {
       </div>
     )
   }
+  if (selected?.type === 'signature' && pageCount > 1) return <SignatureOptions a={selected} />
+
   // Always present, so that picking a tool doesn't shift the page under the pointer.
   return <div className="options file-name">{fileName}</div>
 }

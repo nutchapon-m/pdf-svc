@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { describe, expect, it } from 'vitest'
+import { copyBox, displaySize, toDisplay, toPage, totalRotation } from '../src/core/geometry'
+import { toLocale } from '../src/core/i18n'
 import { buildPdf } from '../src/engine/build'
 import { chunkPages, parseRanges } from '../src/engine/ranges'
 import type { BuildInput, PageRef, SourceDoc, TextAnnotation } from '../src/engine/types'
@@ -287,5 +289,61 @@ describe('ranges', () => {
   })
   it('chunks pages', () => {
     expect(chunkPages(2, 5)).toEqual([[0, 1], [2, 3], [4]])
+  })
+})
+
+describe('copying a signature to other pages', () => {
+  const sized = (w: number, h: number, baseRotation = 0, rotation = 0) =>
+    page('a', 0, { view: [0, 0, w, h], baseRotation, rotation })
+  const a4 = sized(595, 842)
+  // 20 pt from the right edge, 30 pt from the bottom.
+  const box = { cx: 595 - 20 - 60, cy: 842 - 30 - 25, w: 120, h: 50, rot: 0 }
+  const shown = (b: typeof box, p: PageRef) => ({ ...toDisplay({ x: b.cx, y: b.cy }, p), rot: (b.rot + totalRotation(p)) % 360 })
+
+  it('converts points both ways at every rotation', () => {
+    for (const r of [0, 90, 180, 270]) {
+      const p = sized(400, 600, r)
+      const back = toDisplay(toPage({ x: 30, y: 70 }, p), p)
+      expect(back).toEqual({ x: 30, y: 70 })
+    }
+  })
+
+  it('keeps the exact place on pages of the same size', () => {
+    const copy = copyBox(box, a4, sized(595, 842))
+    expect(copy.cx).toBeCloseTo(box.cx)
+    expect(copy.cy).toBeCloseTo(box.cy)
+    expect(copy).toMatchObject({ w: 120, h: 50, rot: 0 })
+  })
+
+  it('looks upright and in the same place on rotated pages', () => {
+    for (const r of [90, 180, 270]) {
+      // Stored so that it is shown as A4 portrait once rotated.
+      const target = r === 180 ? sized(595, 842, 180) : sized(842, 595, 0, r)
+      const at = shown(copyBox(box, a4, target), target)
+      expect(at.x).toBeCloseTo(box.cx)
+      expect(at.y).toBeCloseTo(box.cy)
+      expect(at.rot).toBe(0)
+    }
+  })
+
+  it('stays inside smaller and landscape pages', () => {
+    for (const target of [sized(842, 595), sized(300, 400), sized(100, 100), sized(300, 400, 90)]) {
+      const copy = copyBox(box, a4, target)
+      const at = shown(copy, target)
+      const size = displaySize(target)
+      expect(at.x - copy.w / 2).toBeGreaterThanOrEqual(-0.001)
+      expect(at.x + copy.w / 2).toBeLessThanOrEqual(size.w + 0.001)
+      expect(at.y - copy.h / 2).toBeGreaterThanOrEqual(-0.001)
+      expect(at.y + copy.h / 2).toBeLessThanOrEqual(size.h + 0.001)
+      expect(copy.w / copy.h).toBeCloseTo(2.4)
+    }
+  })
+})
+
+describe('language', () => {
+  it('accepts browser-style tags and falls back to Thai', () => {
+    expect(['en', 'en-US', 'EN', 'th', 'th-TH', 'fr', '', undefined].map(toLocale)).toEqual([
+      'en', 'en', 'en', 'th', 'th', 'th', 'th', 'th',
+    ])
   })
 })

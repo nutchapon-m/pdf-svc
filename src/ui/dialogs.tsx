@@ -1,13 +1,15 @@
 import SignaturePad from 'signature_pad'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { canvasToAsset, importImage } from '../core/resources'
 import { parseRanges } from '../engine/ranges'
 import { useEditor, useUi } from './context'
+import { Spinner } from './icons'
 
 function Modal(props: { title: string; onClose: () => void; children: ReactNode }) {
   const editor = useEditor()
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Layout effect: close() must run before the element is removed to give focus back.
+  useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal() // native focus trap, above everything on the host page
     // showModal() moves focus to the close button, where Enter would cancel.
@@ -18,6 +20,14 @@ function Modal(props: { title: string; onClose: () => void; children: ReactNode 
     <dialog
       ref={ref}
       aria-label={props.title}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return
+        // Handled here so that a modal on the host page doesn't close as well.
+        e.stopPropagation()
+        if (e.nativeEvent.isComposing) return
+        e.preventDefault()
+        props.onClose()
+      }}
       onCancel={(e) => {
         e.preventDefault()
         props.onClose()
@@ -231,8 +241,9 @@ function SplitDialog() {
         </p>
         <footer>
           <button type="button" onClick={close}>{editor.t('cancel')}</button>
-          <button type="submit" className="primary" disabled={!groups || !!busy}>
-            {busy ? editor.t('working') : editor.t('doSplit', { n: groups?.length ?? 0 })}
+          <button type="submit" className="primary" disabled={!groups} aria-busy={!!busy}>
+            {busy && <Spinner />}
+            {editor.t('doSplit', { n: groups?.length ?? 0 })}
           </button>
         </footer>
       </form>
@@ -264,8 +275,9 @@ function DownloadDialog() {
         </label>
         <footer>
           <button type="button" onClick={close}>{editor.t('cancel')}</button>
-          <button type="submit" className="primary" disabled={!!busy}>
-            {editor.t(busy ? 'working' : 'download')}
+          <button type="submit" className="primary" aria-busy={!!busy}>
+            {busy && <Spinner />}
+            {editor.t('download')}
           </button>
         </footer>
       </form>

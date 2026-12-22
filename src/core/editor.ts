@@ -4,6 +4,7 @@ import type {
   EditorOptions,
   ExportOptions,
   Feature,
+  Locale,
   OutputFile,
   PdfEditor,
   PdfSource,
@@ -19,7 +20,8 @@ import type {
   PageRef,
   SourceDoc,
 } from '../engine/types'
-import { translator, type Translate } from './i18n'
+import { copyBox } from './geometry'
+import { toLocale, translator, type Translate } from './i18n'
 import { PasswordCancelled, downloadBlob, loadFonts, newId, openPdf } from './resources'
 
 export interface Source extends SourceDoc {
@@ -35,6 +37,7 @@ export interface PasswordPrompt {
 export type Dialog = 'signature' | 'split' | 'download' | null
 
 export interface UiState {
+  locale: Locale
   doc: DocState
   canUndo: boolean
   canRedo: boolean
@@ -63,11 +66,14 @@ export interface UiState {
 
 const EMPTY: DocState = { pages: [], annotations: [], forms: {} }
 const HISTORY_LIMIT = 100
+/** Small files finish in a few frames; a shorter spinner reads as a flicker. */
+const MIN_BUSY_MS = 600
 
 /** All editor state and behaviour. The React tree only reads `state` and calls methods. */
 export class EditorCore implements PdfEditor {
   readonly options: EditorOptions
-  readonly t: Translate
+  /** Follows `state.locale`. */
+  t: Translate
   readonly sources = new Map<string, Source>()
   readonly assets = new Map<string, ImageAsset>()
   readonly assetUrls = new Map<string, string>()
@@ -88,9 +94,11 @@ export class EditorCore implements PdfEditor {
 
   constructor(options: EditorOptions) {
     this.options = options
-    this.t = translator(options.locale ?? 'th')
+    const locale = toLocale(options.locale)
+    this.t = translator(locale)
     this.fileName = withoutExtension(options.fileName ?? 'document')
     this.state = {
+      locale,
       doc: EMPTY,
       canUndo: false,
       canRedo: false,
@@ -129,6 +137,13 @@ export class EditorCore implements PdfEditor {
     if (this.destroyed) return
     this.state = { ...this.state, ...patch }
     this.listeners.forEach((listener) => listener())
+  }
+
+  setLocale(value: Locale): void {
+    const locale = toLocale(value)
+    if (locale === this.state.locale) return
+    this.t = translator(locale)
+    this.set({ locale })
   }
 
   has(feature: Feature): boolean {
@@ -476,6 +491,58 @@ export class EditorCore implements PdfEditor {
     this.commit({ annotations: this.state.doc.annotations.filter((a) => a.id !== id) })
   }
 
+  /**
+   * What the document looks like with this signature on every page. Copies from an earlier run are
+   * moved instead of duplicated. Returns null when every page already matches.
+   */
+  private spread(id: string): Annotation[] | null {
+    const { pages, annotations } = this.state.doc
+    const source = annotations.find((a) => a.id === id)
+    const from = pages.find((p) => p.id === source?.pageId)
+    if (source?.type !== 'signature' || !from) return null
+    const groupId = source.groupId ?? newId()
+    const copies = new Map(
+      annotations.flatMap((a) =>
+        a.type === 'signature' && a.groupId === groupId ? [[a.pageId, a] as const] : [],
+      ),
+    )
+    const changed = new Map<string, Annotation>()
+    for (const page of pages) {
+      if (page === from) continue
+      const box = copyBox(source, from, page)
+      const old = copies.get(page.id)
+      if (old && (['cx', 'cy', 'w', 'h', 'rot'] as const).every((k) => Math.abs(old[k] - box[k]) < 0.01)) continue
+      const copy = { ...source, ...box, groupId, id: old?.id ?? newId(), pageId: page.id }
+      changed.set(copy.id, copy)
+    }
+    if (changed.size === 0) return null
+    const kept = annotations.map((a) => {
+      if (a === source) return { ...source, groupId }
+      const next = changed.get(a.id)
+      changed.delete(a.id)
+      return next ?? a
+    })
+    return [...kept, ...changed.values()]
+  }
+
+  canSignAllPages(id: string): boolean {
+    return this.spread(id) !== null
+  }
+
+  /** Puts a placed signature on every page, in the same spot. One undo step. */
+  signAllPages(id: string): void {
+    const annotations = this.spread(id)
+    if (annotations) this.commit({ annotations })
+  }
+
+  removeSignatureGroup(groupId: string): void {
+    this.commit({
+      annotations: this.state.doc.annotations.filter(
+        (a) => a.type !== 'signature' || a.groupId !== groupId,
+      ),
+    })
+  }
+
   setField(sourceId: string, name: string, value: FieldValue): void {
     const { forms } = this.state.doc
     this.commit(
@@ -506,9 +573,10 @@ export class EditorCore implements PdfEditor {
   // ---- output ----
 
   private async build(pages: PageRef[], options: ExportOptions = {}): Promise<Blob> {
+    // Taken before waiting: edits made during an export belong to the next one.
+    const { annotations, forms } = this.state.doc
     // The writer is only needed here, so it is not part of the initial download.
     const [{ buildPdf }, fonts] = await Promise.all([import('../engine/build'), loadFonts()])
-    const { annotations, forms } = this.state.doc
     const result: BuildResult = await buildPdf({
       sources: [...this.sources.values()],
       pages,
@@ -554,6 +622,7 @@ export class EditorCore implements PdfEditor {
   private async run(busy: 'save' | 'export', message: string, job: () => Promise<void>) {
     if (this.state.busy) return false
     this.set({ busy, toast: null })
+    const shown = new Promise((resolve) => setTimeout(resolve, MIN_BUSY_MS))
     try {
       await job()
       return true
@@ -561,19 +630,22 @@ export class EditorCore implements PdfEditor {
       this.fail(error, message)
       return false
     } finally {
+      await shown
       this.set({ busy: null })
     }
   }
 
-  save(): Promise<boolean> {
-    return this.run('save', this.t('errSave'), async () => {
+  async save(): Promise<boolean> {
+    const saved = await this.run('save', this.t('errSave'), async () => {
       const doc = this.state.doc
       const blob = await this.export()
       await this.options.onSave?.({ name: `${this.fileName}.pdf`, blob })
       this.savedDoc = doc // edits made while saving stay dirty
-      // Don't cover a warning about something that could not be written.
-      if (this.state.toast?.tone !== 'error') this.toast(this.t('saved'), 'info')
+      this.emit('change', { pageCount: this.pageCount, dirty: this.dirty })
     })
+    // Don't cover a warning about something that could not be written.
+    if (saved && this.state.toast?.tone !== 'error') this.toast(this.t('saved'), 'info')
+    return saved
   }
 
   download(name: string, flattenForms: boolean): Promise<boolean> {

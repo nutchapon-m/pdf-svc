@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "demo", "runtimeExecutable": "node", "runtimeArgs": ["scripts/serve.mjs"], "port": 4174 }
+    { "name": "demo", "runtimeExecutable": "node", "runtimeArgs": ["scripts/serve.mjs"], "port": 4174 },
+    { "name": "react-example", "runtimeExecutable": "pnpm", "runtimeArgs": ["example:react"], "port": 4175 }
   ]
 }

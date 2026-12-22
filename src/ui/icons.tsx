@@ -26,6 +26,10 @@ const PATHS = {
 } as const
 export type IconName = keyof typeof PATHS
 
+export function Spinner() {
+  return <span className="spinner" aria-hidden="true" />
+}
+
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">

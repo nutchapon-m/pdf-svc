@@ -87,7 +87,22 @@ function Shell() {
     if (elements.length) editor.setCurrentPage(Math.max(index, 0) + 1)
   }
 
+  /**
+   * Esc only backs out of what is active here. Letting it out would also close a modal the
+   * editor is embedded in, and lose the work. View-only has nothing to lose, so it passes.
+   */
+  const onEscape = (e: KeyboardEvent) => {
+    if (editor.options.readOnly) return
+    e.stopPropagation()
+    if (e.nativeEvent.isComposing) return // Esc belongs to the input method
+    e.preventDefault() // a native <dialog> closes on the default action
+    // Leaving a field drops focus to the host page, where the next Esc would close its modal.
+    root.current?.focus({ preventScroll: true })
+    if (!isTyping(e.target)) editor.setTool('select')
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') return onEscape(e)
     if (isTyping(e.target) || (e.target as Element).closest('dialog') || editor.options.readOnly) return
     const { selectedAnnotation: id, doc } = editor.state
     const selected = doc.annotations.find((a) => a.id === id)
@@ -100,8 +115,6 @@ function Shell() {
       else editor.undo()
     } else if (mod && e.key.toLowerCase() === 'y') {
       editor.redo()
-    } else if (e.key === 'Escape') {
-      editor.setTool('select')
     } else if (selected && (e.key === 'Delete' || e.key === 'Backspace')) {
       editor.removeAnnotation(selected.id)
     } else if (selected && arrows[e.key]) {
@@ -130,7 +143,7 @@ function Shell() {
     <div
       ref={root}
       className="app"
-      lang={editor.options.locale ?? 'th'}
+      lang={editor.state.locale}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       onDragOver={(e) => {

@@ -35,6 +35,45 @@ export function toPage(p: Point, page: PageRef): Point {
   }
 }
 
+/** Point on the unrotated page -> point on the page as shown. */
+export function toDisplay(p: Point, page: PageRef): Point {
+  const { w, h } = pageSize(page)
+  switch (totalRotation(page)) {
+    case 90:
+      return { x: h - p.y, y: p.x }
+    case 180:
+      return { x: w - p.x, y: h - p.y }
+    case 270:
+      return { x: p.y, y: w - p.x }
+    default:
+      return p
+  }
+}
+
+/**
+ * The box that looks the same on another page as `box` does on `from`. Pages may differ in size
+ * and rotation: the margins keep their proportions, so a box in a corner stays in that corner,
+ * and it only shrinks when it would not fit.
+ */
+export function copyBox(box: Box, from: PageRef, to: PageRef): Box {
+  const shownRot = (box.rot + totalRotation(from)) % 360
+  const sideways = shownRot % 180 !== 0
+  const shown = sideways ? { w: box.h, h: box.w } : { w: box.w, h: box.h }
+  const [a, b] = [displaySize(from), displaySize(to)]
+  const f = Math.min(1, b.w / shown.w, b.h / shown.h)
+  const centre = toDisplay({ x: box.cx, y: box.cy }, from)
+  const along = (c: number, size: number, oldPage: number, newPage: number) => {
+    const free = oldPage - size
+    const share = free > 1 ? (c - size / 2) / free : 0.5
+    return (newPage - size * f) * share + (size * f) / 2
+  }
+  const { x, y } = toPage(
+    { x: along(centre.x, shown.w, a.w, b.w), y: along(centre.y, shown.h, a.h, b.h) },
+    to,
+  )
+  return { cx: x, cy: y, w: box.w * f, h: box.h * f, rot: (shownRot - totalRotation(to) + 360) % 360 }
+}
+
 export function rectToPage(r: Rect, page: PageRef): Rect {
   const a = toPage(r, page)
   const b = toPage({ x: r.x + r.w, y: r.y + r.h }, page)

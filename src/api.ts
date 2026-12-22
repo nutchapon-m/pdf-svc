@@ -8,6 +8,9 @@ export type PdfSource = string | URL | Blob | ArrayBuffer | Uint8Array
 
 export type ToolName = 'select' | 'text' | 'signature' | 'image' | 'highlight'
 
+/** Language of the editor's menus and messages. */
+export type Locale = 'th' | 'en'
+
 export type Feature =
   | 'open'
   | 'merge'
@@ -32,7 +35,7 @@ export interface ExportOptions {
 export interface EditorEvents {
   /** A document was opened or pages were added. */
   load: { pageCount: number }
-  /** Pages, annotations or form values changed. */
+  /** Pages, annotations or form values changed, or the document was saved. */
   change: { pageCount: number; dirty: boolean }
   /** The current page changed while scrolling (1-based). */
   pagechange: { page: number }
@@ -46,8 +49,8 @@ export interface EditorOptions {
   src?: PdfSource | PdfSource[]
   /** Name used for downloads. */
   fileName?: string
-  /** Default: "th". */
-  locale?: 'th' | 'en'
+  /** Default: "th". Change it later with `setLocale`. */
+  locale?: Locale
   /** Features to show. Default: all. */
   features?: Feature[]
   /** View only: no editing tools and form fields are locked. */
@@ -89,6 +92,8 @@ export interface PdfEditor {
   undo(): void
   redo(): void
   setTool(tool: ToolName): void
+  /** Switches the language in place: the document, edits and undo history are untouched. */
+  setLocale(locale: Locale): void
   on<K extends keyof EditorEvents>(event: K, handler: (event: EditorEvents[K]) => void): () => void
   /** Removes the editor from the page and frees its memory. */
   destroy(): void

@@ -27,25 +27,54 @@
 แบบไม่เขียน JavaScript (ไม่มีปุ่มบันทึก มีแต่ดาวน์โหลด):
 
 ```html
-<script src="https://YOUR-CDN/v1/pdf-service.js" data-target="#pdf" data-src="/files/contract.pdf"></script>
+<script src="https://YOUR-CDN/v1/pdf-service.js" data-target="#pdf" data-src="/files/contract.pdf" data-locale="en"></script>
 ```
 
 กล่อง `target` ต้องมีความสูง ถ้าไม่กำหนดจะได้ 480px
 
-### React
+### ใน modal
 
-```tsx
-function PdfEditor({ src }: { src: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const created = window.PDFService.create({ target: ref.current!, src })
-    return () => void created.then((editor) => editor.destroy())
-  }, [src])
-  return <div ref={ref} style={{ height: 800 }} />
-}
+```js
+modal.showModal() // เปิดก่อน แล้วค่อยสร้าง ไม่อย่างนั้นกล่องจะกว้าง 0
+const editor = await PDFService.create({ target: '#pdf', src })
+// ก่อนปิด: เช็ก editor.dirty แล้วเรียก editor.destroy()
 ```
 
-Type ของ TypeScript อยู่ที่ `https://YOUR-CDN/v1/pdf-service.d.ts`
+ตัวอย่างเต็มอยู่ที่ [demo/modal.js](demo/modal.js) รวมการเตือนเมื่อยังไม่ได้บันทึก
+
+Esc ที่กดใน editor จะไม่หลุดไปปิด modal ยกเว้นโหมด `readOnly` แต่ไลบรารีที่ดักคีย์แบบ capture บน `document` (เช่น Radix) จะเห็น Esc ก่อน editor ต้องปิดเองที่ฝั่งนั้น เช่น `onEscapeKeyDown={(e) => e.preventDefault()}`
+
+### React + TypeScript
+
+คัดลอก 3 ไฟล์จาก [examples/react-ts/src](examples/react-ts/src) ไปไว้ในโปรเจกต์:
+
+| ไฟล์ | หน้าที่ |
+| --- | --- |
+| `PdfViewer.tsx` | component ที่รับ props |
+| `loadPdfService.ts` | โหลด script จาก CDN ครั้งเดียว ไม่ต้องแก้ `index.html` |
+| `pdf-service.d.ts` | type (ตัวล่าสุดอยู่ที่ `https://YOUR-CDN/v1/pdf-service.d.ts`) |
+
+ตั้ง URL ของ CDN ใน `.env` (นอก Vite ให้แก้บรรทัด `CDN_URL` ใน `loadPdfService.ts`):
+
+```
+VITE_PDF_SERVICE_URL=https://YOUR-CDN/v1/pdf-service.js
+```
+
+```tsx
+<PdfViewer
+  src="/files/contract.pdf"
+  locale={language} // 'th' | 'en' เปลี่ยนได้ตลอด งานที่แก้ไว้ยังอยู่
+  onChange={(e) => setDirty(e.dirty)}
+  onSave={async ({ blob }) => {
+    const res = await fetch('/api/files/contract', { method: 'PUT', body: blob })
+    if (!res.ok) throw new Error('save failed')
+  }}
+/>
+```
+
+การเปลี่ยน `src` หรือ `readOnly` จะทิ้งงานที่ยังไม่ได้บันทึก ใน Next.js ให้ใส่ `'use client'` บรรทัดแรกของ `PdfViewer.tsx`
+
+ลองรันตัวอย่าง: `pnpm demo` ค้างไว้ แล้วเปิดอีก terminal รัน `pnpm example:react` เข้าที่ http://localhost:4175
 
 ### เลือก URL
 
@@ -63,7 +92,8 @@ Type ของ TypeScript อยู่ที่ `https://YOUR-CDN/v1/pdf-service
 | `src` | URL, `File`, `Blob`, bytes หรือ array ของสิ่งเหล่านี้ (รวมตามลำดับ) |
 | `features` | เลือกเฉพาะที่ต้องการ: `open merge split pages text signature image highlight download` |
 | `readOnly` | ดูอย่างเดียว |
-| `locale`, `primaryColor` | `'th'` (ค่าเริ่มต้น) หรือ `'en'`, สีหลัก |
+| `locale` | ภาษา `'th'` (ค่าเริ่มต้น) หรือ `'en'` เปลี่ยนทีหลังด้วย `editor.setLocale()` |
+| `primaryColor` | สีหลัก |
 | `fetchOptions` | header หรือ credentials ตอนโหลด `src` |
 | `onSave`, `onSplit` | รับไฟล์ผลลัพธ์ ถ้าไม่ใส่ `onSplit` จะดาวน์โหลดเป็น zip |
 | `onLoad`, `onChange`, `onError` | event |
@@ -76,8 +106,17 @@ editor.movePages([5, 6], 1)
 await editor.setFormValues({ fullName: 'สมชาย', accept: true })
 const blob = await editor.export({ flattenForms: true })
 const files = await editor.split('1-3, 5, 8-') // สามไฟล์
+editor.setLocale('en')                         // เปลี่ยนภาษาทันที งานที่แก้ไว้ยังอยู่
 editor.destroy()
 ```
+
+### ลายเซ็นทุกหน้า
+
+วางลายเซ็นบนหน้าใดหน้าหนึ่ง จัดตำแหน่งและขนาด แล้วกด **วางลายเซ็นนี้ทุกหน้า** ในแถบใต้เครื่องมือ (แสดงเมื่อเลือกลายเซ็นอยู่และเอกสารมีมากกว่าหนึ่งหน้า)
+
+- หน้าที่ขนาดหรือการหมุนต่างกันจะได้ลายเซ็นตั้งตรงในตำแหน่งเทียบเท่า และไม่ล้นขอบ
+- แต่ละหน้าแก้แยกกันได้ ถ้าย้ายหรือย่อขยายแล้วต้องการให้เหมือนกันหมด กด **ใช้ตำแหน่งและขนาดนี้กับทุกหน้า**
+- หน้าที่รวมเข้ามาทีหลังจะยังไม่มีลายเซ็น ให้กดปุ่มเดิมอีกครั้ง
 
 ## สิ่งที่เว็บปลายทางต้องอนุญาต
 

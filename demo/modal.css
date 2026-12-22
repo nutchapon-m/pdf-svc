@@ -1,0 +1,9 @@
+body { margin: 24px; font-family: system-ui, sans-serif; }
+[hidden] { display: none !important; }
+#modal { width: 92vw; max-width: 1200px; height: 90vh; max-height: none; padding: 0; border: 0; border-radius: 10px; overflow: hidden; }
+#modal[open] { display: flex; flex-direction: column; }
+#modal::backdrop { background: rgb(0 0 0 / 0.5); }
+#modal header { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid #ddd; }
+#modal h2 { margin: 0; font-size: 18px; }
+#unsaved { padding: 10px 16px; background: #fff3cd; }
+#pdf { flex: 1; min-height: 0; }

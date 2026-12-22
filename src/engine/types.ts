@@ -47,6 +47,8 @@ export interface TextAnnotation extends AnnotationBase {
 export interface ImageAnnotation extends AnnotationBase {
   type: 'image' | 'signature'
   assetId: string
+  /** Shared by the copies made when one signature is put on every page. */
+  groupId?: string
 }
 
 export interface HighlightAnnotation extends AnnotationBase {

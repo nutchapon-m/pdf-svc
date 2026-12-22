@@ -41,7 +41,7 @@ describe('activity log', () => {
 
   it('duplicates pages with their items, apart from the originals', async () => {
     const pdf = (subtype: string) => ({ getPage: async () => ({ getAnnotations: async () => [{ subtype }] }) })
-    editor.sources.set('s', { id: 's', name: 's.pdf', bytes: new Uint8Array(), pdf: pdf('Widget') as never })
+    editor.sources.set('s', { id: 's', name: 's.pdf', pdf: pdf('Widget') as never })
     editor.setField('s', 'salary', '1')
     editor.addAnnotation({ id: 'g', pageId: 'b', type: 'signature', assetId: 'x', ...box })
     events.length = 0

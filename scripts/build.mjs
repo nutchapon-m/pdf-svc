@@ -15,10 +15,24 @@ const major = `v${version.split('.')[0]}`
 const dir = `dist/${version}`
 await rm('dist', { recursive: true, force: true })
 
+/** Vite drops the exports of workers, but pdf.js reads this one when it has to run without a worker. */
+const keepWorkerExport = {
+  name: 'keep-worker-export',
+  renderChunk: {
+    order: 'post',
+    handler: (code) => `${code}\nconst keptHandler = globalThis.pdfjsWorker.WorkerMessageHandler;\nexport { keptHandler as WorkerMessageHandler };\n`,
+  },
+}
+
 const result = await build({
   configFile: false,
   base: './', // assets resolve against the module's own URL, i.e. the CDN
   plugins: [react()],
+  worker: {
+    format: 'es', // pdf.js loads its worker as a module
+    plugins: () => [keepWorkerExport],
+    rolldownOptions: { output: { entryFileNames: '[name]-[hash].js' } },
+  },
   build: {
     outDir: dir,
     target: 'es2022',

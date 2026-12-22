@@ -25,9 +25,10 @@ import type {
 } from '../engine/types'
 import { copyBox } from './geometry'
 import { toLocale, translator, type Translate } from './i18n'
-import { PasswordCancelled, downloadBlob, loadFonts, newId, openPdf } from './resources'
+import { PasswordCancelled, downloadBlob, loadFonts, newId, openPdf, readBlob } from './resources'
 
-export interface Source extends SourceDoc {
+/** Without the bytes: pdf.js has them already, and a second copy could be 100 MB. */
+export interface Source extends Omit<SourceDoc, 'bytes'> {
   pdf: PDFDocumentProxy
 }
 
@@ -365,7 +366,7 @@ export class EditorCore implements PdfEditor {
   private async readBytes(src: PdfSource): Promise<Uint8Array> {
     if (src instanceof Uint8Array) return src.slice()
     if (src instanceof ArrayBuffer) return new Uint8Array(src.slice(0))
-    if (src instanceof Blob) return new Uint8Array(await src.arrayBuffer())
+    if (src instanceof Blob) return readBlob(src)
     const response = await fetch(src, this.options.fetchOptions)
     if (!response.ok) {
       // Without the query: signed URLs carry secrets there, and this message ends up in logs.
@@ -405,7 +406,7 @@ export class EditorCore implements PdfEditor {
         rotation: 0,
       })
     }
-    this.sources.set(id, { id, name, bytes, password, pdf })
+    this.sources.set(id, { id, name, password, pdf })
     return pages
   }
 
@@ -684,8 +685,18 @@ export class EditorCore implements PdfEditor {
     const { annotations, forms } = this.state.doc
     // The writer is only needed here, so it is not part of the initial download.
     const [{ buildPdf }, fonts] = await Promise.all([import('../engine/build'), loadFonts()])
+    const used = new Set(pages.map((p) => p.sourceId))
+    const data = new Map<PDFDocumentProxy, Promise<Uint8Array>>() // copies of pages share a file
+    const sources = await Promise.all(
+      [...this.sources.values()]
+        .filter((s) => used.has(s.id))
+        .map(async ({ id, name, password, pdf }): Promise<SourceDoc> => {
+          if (!data.has(pdf)) data.set(pdf, pdf.getData())
+          return { id, name, password, bytes: await data.get(pdf)! }
+        }),
+    )
     const result: BuildResult = await buildPdf({
-      sources: [...this.sources.values()],
+      sources,
       pages,
       annotations,
       forms,

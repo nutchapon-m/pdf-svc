@@ -1,9 +1,6 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import type { EditorCore, UiState } from '../core/editor'
 
-/** Phones and tablets: far less memory for a page than a computer has. */
-export const onPhone = matchMedia('(pointer: coarse)').matches
-
 export const EditorContext = createContext<EditorCore | null>(null)
 
 export function useEditor(): EditorCore {

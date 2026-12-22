@@ -185,6 +185,7 @@ dialog button:not(.primary, .quiet, .swatches button) { border-color: var(--line
 @media (pointer: coarse) {
   button { height: 40px; }
   .toolbar button.square, .toolbar button:not(.zoom) { min-width: 42px; }
+  .options { min-height: 51px; } /* fits a button, so the page never shifts */
   .swatches { gap: 14px; }
   .swatches button { position: relative; width: 28px; height: 28px; }
   .swatches button::after { content: ""; position: absolute; inset: -8px; }

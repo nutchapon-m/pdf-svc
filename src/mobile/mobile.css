@@ -1,0 +1,4 @@
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+#pdf { height: 100vh; height: 100dvh; }
+/* The editor asks for 480px; a phone in landscape or with its keyboard open has less. */
+#pdf > div { min-height: 0 !important; }

@@ -55,6 +55,8 @@ export interface UiState {
   currentPage: number
   /** null = fit width */
   zoom: number | null
+  /** Two fingers are scrolling or zooming the document. */
+  pinching: boolean
   sidebar: boolean
   dialog: Dialog
   password: PasswordPrompt | null
@@ -114,6 +116,7 @@ export class EditorCore implements PdfEditor {
       editingText: null,
       currentPage: 1,
       zoom: null,
+      pinching: false,
       sidebar: true,
       dialog: null,
       password: null,

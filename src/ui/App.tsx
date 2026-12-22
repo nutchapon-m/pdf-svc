@@ -8,6 +8,7 @@ import { Icon } from './icons'
 import { PageView } from './PageView'
 import { Sidebar } from './Sidebar'
 import { ToolOptions, Toolbar } from './Toolbar'
+import { usePinch } from './usePinch'
 
 export function App({ editor }: { editor: EditorCore }) {
   return (
@@ -35,6 +36,7 @@ function Shell() {
   const [width, setWidth] = useState(0)
   const [dropping, setDropping] = useState(false)
   useFollowCurrent(root)
+  usePinch(scroller)
 
   useEffect(() => {
     let wasNarrow = false
@@ -71,13 +73,13 @@ function Shell() {
   const scaleOf = (page: PageRef) =>
     zoom ?? (width < 720 ? clamp((width - 32) / displaySize(page).w, 0.2, 1.9) : fit)
 
-  // Keep the same spot in view when the zoom changes.
+  // Keep the same spot in view when the zoom changes. A pinch does this itself.
   const lastScale = useRef(scale)
   useEffect(() => {
     const view = scroller.current
-    if (view && lastScale.current !== scale) view.scrollTop *= scale / lastScale.current
+    if (view && lastScale.current !== scale && !editor.state.pinching) view.scrollTop *= scale / lastScale.current
     lastScale.current = scale
-  }, [scale])
+  }, [editor, scale])
 
   const onScroll = () => {
     const view = scroller.current!

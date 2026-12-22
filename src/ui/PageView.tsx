@@ -1,5 +1,5 @@
 import { Util } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { memo, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { memo, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import {
   displaySize,
   rectToPage,
@@ -16,6 +16,7 @@ import { layerStyle, measureText } from './layout'
 import { useEditor, useNear, useUi } from './context'
 import { FormLayer } from './FormLayer'
 import { PdfCanvas } from './PdfCanvas'
+import { useOnPinch } from './usePinch'
 
 interface Props {
   page: PageRef
@@ -36,7 +37,7 @@ export const PageView = memo(function PageView({ page, number, scale }: Props) {
   const lines = useTextLines(page, near && tool === 'highlight')
   const size = displaySize(page)
 
-  const pointAt = (e: PointerEvent): Point => {
+  const pointAt = (e: MouseEvent): Point => {
     // Uses the rendered size so it stays right if the host page is CSS-scaled.
     const rect = root.current!.getBoundingClientRect()
     return {
@@ -87,9 +88,14 @@ export const PageView = memo(function PageView({ page, number, scale }: Props) {
     editor.set({ tool: 'select', pending: null, selectedAnnotation: id })
   }
 
-  const finishHighlight = () => {
+  const cancelHighlight = () => {
     dragStart.current = null
     setBars([])
+  }
+  useOnPinch(cancelHighlight)
+
+  const finishHighlight = () => {
+    cancelHighlight()
     const rects = bars.map((r) => rectToPage(r, page)).filter((r) => r.w > 2 && r.h > 2)
     if (rects.length === 0) return
     const x = Math.min(...rects.map((r) => r.x))
@@ -111,18 +117,22 @@ export const PageView = memo(function PageView({ page, number, scale }: Props) {
   }
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
-    if (tool === 'text') {
-      e.preventDefault() // keep focus for the new text box
-      addText(pointAt(e))
-    } else if (pending) {
-      placeImage(pointAt(e))
-    } else if (tool === 'highlight') {
+    if (e.button !== 0 || !e.isPrimary) return
+    if (tool === 'highlight') {
       e.currentTarget.setPointerCapture(e.pointerId)
       dragStart.current = pointAt(e)
-    } else if (!(e.target as Element).closest('.annotation')) {
+    } else if (tool === 'select' && !(e.target as Element).closest('.annotation')) {
       editor.set({ selectedAnnotation: null })
     }
+  }
+
+  /**
+   * On click rather than pointer down: a finger may be about to scroll, and phones only open the
+   * keyboard for a text box that a finished tap has focused.
+   */
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (tool === 'text') addText(pointAt(e))
+    else if (pending) placeImage(pointAt(e))
   }
 
   return (
@@ -134,14 +144,12 @@ export const PageView = memo(function PageView({ page, number, scale }: Props) {
       aria-label={editor.t('page', { n: number })}
       style={{ width: size.w * scale, height: size.h * scale }}
       onPointerDown={onPointerDown}
+      onClick={onClick}
       onPointerMove={(e) => {
         if (dragStart.current) setBars(highlightBars(lines, dragStart.current, pointAt(e)))
       }}
       onPointerUp={() => dragStart.current && finishHighlight()}
-      onPointerCancel={() => {
-        dragStart.current = null
-        setBars([])
-      }}
+      onPointerCancel={cancelHighlight}
     >
       <PdfCanvas page={page} scale={scale} active={near} hideFields />
       {near && (

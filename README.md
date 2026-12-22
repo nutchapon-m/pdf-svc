@@ -109,10 +109,10 @@ PdfEditorView(
 cd examples/flutter
 flutter create --platforms=ios,android .
 adb reverse tcp:4173 tcp:4173   # เฉพาะ Android
-flutter run
+flutter run --dart-define=PDF_URL='https://...'   # ไฟล์ที่จะเปิด เช่น presigned URL ของ S3
 ```
 
-ตัวอย่างใช้ `http://localhost` ซึ่งระบบบล็อกไว้ ตอนพัฒนาให้เพิ่ม `android:usesCleartextTraffic="true"` ใน `<application>` ของ `android/app/src/debug/AndroidManifest.xml` และ `NSAllowsLocalNetworking` ใต้ `NSAppTransportSecurity` ใน `Info.plist` ถ้าใช้ iPhone เครื่องจริง ให้ deploy ขึ้น https แล้วรันด้วย `--dart-define=PDF_SERVICE_URL=https://YOUR-CDN/v1/mobile.html`
+ตัวอย่างใช้ `http://localhost` ซึ่งระบบบล็อกไว้ ตอนพัฒนาให้เพิ่ม `android:usesCleartextTraffic="true"` ใน `<application>` ของ `android/app/src/debug/AndroidManifest.xml` และ `NSAllowsLocalNetworking` ใต้ `NSAppTransportSecurity` ใน `Info.plist` ถ้าใช้ iPhone เครื่องจริง ให้ deploy ขึ้น https แล้วเพิ่ม `--dart-define=PDF_SERVICE_URL=https://YOUR-CDN/v1/mobile.html`
 
 ### เลือก URL
 

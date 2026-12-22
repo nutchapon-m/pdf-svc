@@ -6,8 +6,18 @@ import {
   getDocument,
   type PDFDocumentProxy,
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import type { ImageAsset } from '../engine/types'
+import workerUrl from './pdfWorker?worker&url'
+
+/** Phones and tablets: far less memory for a page than a computer has. */
+export const onPhone = globalThis.matchMedia?.('(pointer: coarse)').matches ?? false
+
+/**
+ * Decoded images take 4 bytes a pixel, whatever the size on screen: one 6600 x 5100 scan is 135 MB,
+ * and iOS stops a WebView after a few of those. pdf.js shrinks images above this limit (64 MB).
+ * Only for the screen: a saved file keeps the original images.
+ */
+const MAX_IMAGE_BYTES = 16_000_000 * 4
 
 /** Prefixed because @font-face is document-wide: it must not clash with the host page. */
 export const FONT_FAMILY = 'PDFService Sarabun'
@@ -47,6 +57,18 @@ export function loadFonts() {
 /** Thrown when the user dismisses the password prompt. */
 export class PasswordCancelled extends Error {}
 
+const READ_CHUNK = 8 * 1024 * 1024
+
+/** In pieces, because iOS fails to read a large Blob (seen at 111 MB) in one go. */
+export async function readBlob(blob: Blob): Promise<Uint8Array> {
+  const bytes = new Uint8Array(blob.size)
+  for (let at = 0; at < blob.size; at += READ_CHUNK) {
+    bytes.set(new Uint8Array(await blob.slice(at, at + READ_CHUNK).arrayBuffer()), at)
+  }
+  return bytes
+}
+
+/** Takes over `bytes`: they move to the pdf.js worker, and `pdf.getData()` gives a copy back. */
 export async function openPdf(
   bytes: Uint8Array,
   askPassword: (wrong: boolean) => Promise<string | null>,
@@ -54,7 +76,8 @@ export async function openPdf(
   let password: string | undefined
   let cancelled = false
   const task = getDocument({
-    data: bytes.slice(), // pdf.js transfers the buffer to its worker
+    data: bytes,
+    canvasMaxAreaInBytes: onPhone ? MAX_IMAGE_BYTES : undefined,
     cMapUrl: `${pdfjsBase}cmaps/`,
     standardFontDataUrl: `${pdfjsBase}standard_fonts/`,
     wasmUrl: `${pdfjsBase}wasm/`,

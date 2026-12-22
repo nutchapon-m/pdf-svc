@@ -9,11 +9,11 @@ import {
   type Rect,
 } from '../core/geometry'
 import { groupLines, highlightBars, type TextLine } from '../core/highlight'
-import { newId } from '../core/resources'
+import { newId, onPhone } from '../core/resources'
 import type { PageRef } from '../engine/types'
 import { AnnotationView } from './annotations'
 import { layerStyle, measureText } from './layout'
-import { onPhone, useEditor, useNear, useUi } from './context'
+import { useEditor, useNear, useUi } from './context'
 import { FormLayer } from './FormLayer'
 import { PdfCanvas } from './PdfCanvas'
 import { useOnPinch } from './usePinch'

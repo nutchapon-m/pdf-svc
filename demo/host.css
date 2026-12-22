@@ -1,0 +1,7 @@
+/* Deliberately aggressive host styles: none of them should reach the editor. */
+* { letter-spacing: 0.01em; }
+html { font-size: 20px; }
+button { background: tomato; border-radius: 0; text-transform: uppercase; }
+body { margin: 0; padding: 16px 20px; box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; gap: 12px; font-family: Georgia, serif; }
+h1 { margin: 0; font-size: 22px; }
+#pdf { flex: 1; min-height: 0; border: 1px solid #bbb; }

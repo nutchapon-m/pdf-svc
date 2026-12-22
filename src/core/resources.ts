@@ -1,0 +1,128 @@
+import regularUrl from '@expo-google-fonts/sarabun/400Regular/Sarabun_400Regular.ttf?url'
+import boldUrl from '@expo-google-fonts/sarabun/700Bold/Sarabun_700Bold.ttf?url'
+import {
+  GlobalWorkerOptions,
+  PasswordResponses,
+  getDocument,
+  type PDFDocumentProxy,
+} from 'pdfjs-dist/legacy/build/pdf.mjs'
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
+import type { ImageAsset } from '../engine/types'
+
+/** Prefixed because @font-face is document-wide: it must not clash with the host page. */
+export const FONT_FAMILY = 'PDFService Sarabun'
+
+const absolute = (url: string) => new URL(url, import.meta.url).href
+// Copied next to the bundle by scripts/build.mjs.
+const pdfjsBase = import.meta.env.DEV
+  ? new URL('/node_modules/pdfjs-dist/', location.href).href
+  : absolute('./pdfjs/')
+
+GlobalWorkerOptions.workerSrc = absolute(workerUrl)
+
+let fonts: Promise<{ regular: Uint8Array; bold: Uint8Array }> | undefined
+
+/** Fetches the fonts once: the same bytes draw the screen and go into the exported file. */
+export function loadFonts() {
+  fonts ??= (async () => {
+    const [regular, bold] = await Promise.all(
+      [regularUrl, boldUrl].map(async (url) => {
+        const response = await fetch(absolute(url))
+        if (!response.ok) throw new Error(`Font request failed: ${response.status}`)
+        return new Uint8Array(await response.arrayBuffer())
+      }),
+    )
+    for (const [bytes, weight] of [[regular, '400'], [bold, '700']] as const) {
+      const face = new FontFace(FONT_FAMILY, bytes.slice().buffer, { weight })
+      document.fonts.add(await face.load())
+    }
+    return { regular, bold }
+  })().catch((error) => {
+    fonts = undefined
+    throw error
+  })
+  return fonts
+}
+
+/** Thrown when the user dismisses the password prompt. */
+export class PasswordCancelled extends Error {}
+
+export async function openPdf(
+  bytes: Uint8Array,
+  askPassword: (wrong: boolean) => Promise<string | null>,
+): Promise<{ pdf: PDFDocumentProxy; password?: string }> {
+  let password: string | undefined
+  let cancelled = false
+  const task = getDocument({
+    data: bytes.slice(), // pdf.js transfers the buffer to its worker
+    cMapUrl: `${pdfjsBase}cmaps/`,
+    standardFontDataUrl: `${pdfjsBase}standard_fonts/`,
+    wasmUrl: `${pdfjsBase}wasm/`,
+    iccUrl: `${pdfjsBase}iccs/`,
+    verbosity: 0,
+  })
+  task.onPassword = (update: (value: string) => void, reason: number) => {
+    void askPassword(reason === PasswordResponses.INCORRECT_PASSWORD).then((value) => {
+      if (value === null) {
+        cancelled = true
+        void task.destroy()
+      } else {
+        password = value
+        update(value)
+      }
+    })
+  }
+  try {
+    return { pdf: await task.promise, password }
+  } catch (error) {
+    if (cancelled) throw new PasswordCancelled()
+    throw error
+  }
+}
+
+const MAX_IMAGE_SIDE = 2400
+
+/**
+ * Redraws the image through a canvas. That bakes in EXIF rotation (which PDF ignores),
+ * accepts any format the browser can show, and caps the size.
+ */
+export async function importImage(blob: Blob): Promise<ImageAsset> {
+  const bitmap = await createImageBitmap(blob)
+  const ratio = Math.min(1, MAX_IMAGE_SIDE / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
+  canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  bitmap.close()
+  return canvasToAsset(canvas, blob.type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
+}
+
+export async function canvasToAsset(
+  canvas: HTMLCanvasElement,
+  mime: ImageAsset['mime'],
+): Promise<ImageAsset> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, 0.92))
+  if (!blob) throw new Error('Could not encode image')
+  return {
+    id: newId(),
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+    mime,
+    width: canvas.width,
+    height: canvas.height,
+  }
+}
+
+/** crypto.randomUUID only exists on https pages; hosts may be on plain http. */
+export function newId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}

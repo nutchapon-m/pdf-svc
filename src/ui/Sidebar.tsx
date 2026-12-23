@@ -1,5 +1,6 @@
 import { memo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { displaySize } from '../core/geometry'
+import { onPhone } from '../core/resources'
 import type { PageRef } from '../engine/types'
 import { StaticAnnotations } from './annotations'
 import { useEditor, useNear, useUi } from './context'
@@ -137,7 +138,7 @@ export function Sidebar() {
 
 const Thumb = memo(function Thumb({ page }: { page: PageRef }) {
   const ref = useRef<HTMLDivElement>(null)
-  const near = useNear(ref, 400)
+  const near = useNear(ref, onPhone ? 100 : 400)
   const { w, h } = displaySize(page)
   const scale = Math.min(THUMB / w, (THUMB * 1.42) / h)
   return (

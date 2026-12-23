@@ -131,6 +131,17 @@ export interface EditorOptions {
   primaryColor?: string
   /** Passed to fetch() when `src` is a URL, e.g. auth headers or credentials. */
   fetchOptions?: RequestInit
+  /**
+   * Show a document from a URL before all of it has arrived. The server must support range requests
+   * (and expose `Content-Range` to other origins); otherwise the whole file is downloaded first.
+   * If the URL can expire while the document is open, also set `onUrlExpired`. Default: false.
+   */
+  stream?: boolean
+  /**
+   * With `stream`: the server refused the URL (400, 401 or 403) while the document was open. Return
+   * a new URL for the same, unchanged file. Receives the URL that was opened.
+   */
+  onUrlExpired?: (url: string) => string | URL | Promise<string | URL>
   /** Default state of the "lock form fields" option. */
   flattenForms?: boolean
   /** Shows a Save button. It stays busy until the returned promise settles. */

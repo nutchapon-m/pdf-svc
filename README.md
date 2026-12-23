@@ -133,6 +133,8 @@ flutter run --dart-define=PDF_URL='https://...'   # ไฟล์ที่จะ�
 | `locale` | ภาษา `'th'` (ค่าเริ่มต้น) หรือ `'en'` เปลี่ยนทีหลังด้วย `editor.setLocale()` |
 | `theme` | สี มุมโค้ง ฟอนต์ และ CSS เพิ่มเติม ดู[ปรับหน้าตา](#ปรับหน้าตา) |
 | `fetchOptions` | header หรือ credentials ตอนโหลด `src` |
+| `stream` | `true` = แสดงหน้าแรกก่อนโหลดครบ ดู[เปิดไฟล์ใหญ่จาก URL](#เปิดไฟล์ใหญ่จาก-url) |
+| `onUrlExpired` | ขอ URL ใหม่เมื่อลิงก์หมดอายุระหว่างเปิดอยู่ ใช้คู่กับ `stream` |
 | `onSave`, `onSplit` | รับไฟล์ผลลัพธ์ ถ้าไม่ใส่ `onSplit` จะดาวน์โหลดเป็น zip |
 | `onLoad`, `onChange`, `onError` | event |
 | `onActivity` | ทุกการกระทำ สำหรับเก็บ log ดู[เก็บ log](#เก็บ-log) |
@@ -148,6 +150,29 @@ const blob = await editor.export({ flattenForms: true })
 const files = await editor.split('1-3, 5, 8-') // สามไฟล์
 editor.setLocale('en')                         // เปลี่ยนภาษาทันที งานที่แก้ไว้ยังอยู่
 editor.destroy()
+```
+
+### เปิดไฟล์ใหญ่จาก URL
+
+ใส่ `stream: true` แล้ว editor จะแสดงหน้าที่ดูอยู่โดยไม่รอทั้งไฟล์ บนคอมจะโหลดส่วนที่เหลือต่อเบื้องหลัง บนมือถือโหลดเฉพาะหน้าที่ดู ไฟล์เล็กกว่า 1 MB โหลดทั้งไฟล์ตามปกติ
+
+- เซิร์ฟเวอร์ของไฟล์ต้องรองรับ HTTP Range ถ้าอยู่ข้ามโดเมน ต้องอนุญาต header `Range` และ expose `Content-Range, ETag` ใน CORS ถ้าไม่รองรับจะโหลดทั้งไฟล์ก่อนเปิดเหมือนเดิม
+- **ถ้าใช้ presigned URL ให้ใส่ `onUrlExpired` ด้วย** การบันทึกและดาวน์โหลดต้องใช้ไฟล์ครบทั้งไฟล์ ถ้าลิงก์หมดอายุก่อนโหลดครบและไม่มี URL ใหม่ จะบันทึกไม่ได้
+- ถ้าไฟล์บนเซิร์ฟเวอร์ถูกแก้ระหว่างเปิดอยู่ editor จะแจ้งข้อผิดพลาดแทนการผสมสองเวอร์ชัน
+- `mobile.html` ยังรับไฟล์ทั้งก้อนจากแอป ตัวเลือกนี้จึงยังไม่มีผลใน Flutter
+
+```js
+PDFService.create({
+  target: '#pdf',
+  src: presignedUrl,
+  stream: true,
+  // เรียกเมื่อเซิร์ฟเวอร์ตอบ 400, 401 หรือ 403 ต้องคืน URL ของไฟล์เดิมที่ยังไม่ถูกแก้
+  async onUrlExpired() {
+    const res = await fetch('/api/files/contract/url')
+    if (!res.ok) throw new Error('no new url')
+    return (await res.json()).url
+  },
+})
 ```
 
 ### ปรับหน้าตา

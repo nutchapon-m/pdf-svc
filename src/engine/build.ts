@@ -32,6 +32,7 @@ import {
   type PDFImage,
   type PDFOperator,
 } from '@cantoo/pdf-lib'
+import { saveInParts, shared } from './bytes'
 import { fillForm, hasForm, pruneFields, refsIn } from './forms'
 import { baselineOffset, shapedText, unsupportedCharacters } from './text'
 import {
@@ -49,15 +50,16 @@ const CATALOG_KEYS = ['Outlines', 'Dests', 'Names', 'OCProperties', 'Lang', 'Vie
 
 async function loadSource(source: SourceDoc): Promise<PDFDocument> {
   const options = { updateMetadata: false }
+  const bytes = shared(source.bytes)
   if (source.password !== undefined) {
-    return PDFDocument.load(source.bytes, { ...options, password: source.password })
+    return PDFDocument.load(bytes, { ...options, password: source.password })
   }
   try {
-    return await PDFDocument.load(source.bytes, options)
+    return await PDFDocument.load(bytes, options)
   } catch (error) {
     // Files with only an owner password open with an empty user password.
     if (error instanceof EncryptedPDFError) {
-      return PDFDocument.load(source.bytes, { ...options, password: '' })
+      return PDFDocument.load(bytes, { ...options, password: '' })
     }
     throw error
   }
@@ -95,8 +97,7 @@ export async function buildPdf(input: BuildInput): Promise<BuildResult> {
   out.setProducer('pdf-service')
   out.setModificationDate(new Date())
   // Appearances were generated above with a Thai-capable font; don't let pdf-lib redo them.
-  const bytes = await out.save({ updateFieldAppearances: false })
-  return { bytes, warnings }
+  return { parts: await saveInParts(out), warnings }
 }
 
 async function copySource(

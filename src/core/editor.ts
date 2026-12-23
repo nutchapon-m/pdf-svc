@@ -25,11 +25,14 @@ import type {
 } from '../engine/types'
 import { copyBox } from './geometry'
 import { toLocale, translator, type Translate } from './i18n'
-import { PasswordCancelled, downloadBlob, loadFonts, newId, openPdf, readBlob } from './resources'
+import { DownloadError, RemoteFile, checkStatus, openRemote } from './remoteFile'
+import { PasswordCancelled, downloadBlob, loadFonts, newId, onPhone, openPdf, readBlob } from './resources'
 
 /** Without the bytes: pdf.js has them already, and a second copy could be 100 MB. */
 export interface Source extends Omit<SourceDoc, 'bytes'> {
   pdf: PDFDocumentProxy
+  /** Set while pdf.js may still be waiting for parts of the file. */
+  remote?: RemoteFile
 }
 
 export interface PasswordPrompt {
@@ -346,39 +349,38 @@ export class EditorCore implements PdfEditor {
     const names: string[] = []
     for (const item of list) {
       const name = sourceName(item)
-      let bytes: Uint8Array
+      let file: Uint8Array | RemoteFile
       try {
-        bytes = await this.readBytes(item)
+        file = await this.readSource(item)
       } catch (error) {
         throw this.fail(error, this.t('errFetch', { name }), 'open')
       }
       try {
-        pages.push(...(await this.addSource(bytes, name)))
+        pages.push(...(await this.addSource(file, name)))
         names.push(name)
       } catch (error) {
         if (error instanceof PasswordCancelled) throw error
-        throw this.fail(error, this.t('errOpen', { name }), 'open')
+        const message = error instanceof DownloadError ? 'errFetch' : 'errOpen'
+        throw this.fail(error, this.t(message, { name }), 'open')
       }
     }
     return { pages, names }
   }
 
-  private async readBytes(src: PdfSource): Promise<Uint8Array> {
+  private async readSource(src: PdfSource): Promise<Uint8Array | RemoteFile> {
     if (src instanceof Uint8Array) return src.slice()
     if (src instanceof ArrayBuffer) return new Uint8Array(src.slice(0))
     if (src instanceof Blob) return readBlob(src)
+    // Phones only download what is looked at: the rest would take memory until it is needed.
+    if (this.options.stream) return openRemote(src, this.options.fetchOptions, !onPhone)
     const response = await fetch(src, this.options.fetchOptions)
-    if (!response.ok) {
-      // Without the query: signed URLs carry secrets there, and this message ends up in logs.
-      const { origin, pathname } = new URL(src, location.href)
-      throw new Error(`HTTP ${response.status} for ${origin}${pathname}`)
-    }
+    checkStatus(response, src)
     return new Uint8Array(await response.arrayBuffer())
   }
 
-  private async addSource(bytes: Uint8Array, name: string): Promise<PageRef[]> {
+  private async addSource(file: Uint8Array | RemoteFile, name: string): Promise<PageRef[]> {
     const { pdf, password } = await openPdf(
-      bytes,
+      file,
       (wrong) =>
         new Promise((resolve) => {
           this.set({
@@ -395,8 +397,12 @@ export class EditorCore implements PdfEditor {
     )
     const id = newId()
     const pages: PageRef[] = []
+    const remote = file instanceof RemoteFile ? file : undefined
     for (let index = 0; index < pdf.numPages; index++) {
-      const page = await pdf.getPage(index + 1)
+      const page = await reading(remote, pdf.getPage(index + 1)).catch((error) => {
+        void pdf.loadingTask.destroy()
+        throw error
+      })
       pages.push({
         id: newId(),
         sourceId: id,
@@ -406,7 +412,9 @@ export class EditorCore implements PdfEditor {
         rotation: 0,
       })
     }
-    this.sources.set(id, { id, name, password, pdf })
+    if (this.destroyed) void pdf.loadingTask.destroy() // or it would keep downloading
+    if (remote) remote.onError = (error) => this.fail(error, this.t('errFetch', { name }), 'render')
+    this.sources.set(id, { id, name, password, pdf, remote })
     return pages
   }
 
@@ -460,7 +468,8 @@ export class EditorCore implements PdfEditor {
   async duplicate(ids: string[]): Promise<void> {
     const withFields = new Set<string>()
     for (const page of this.state.doc.pages.filter((p) => ids.includes(p.id))) {
-      const items = await (await this.sources.get(page.sourceId)!.pdf.getPage(page.index + 1)).getAnnotations()
+      const { pdf, remote } = this.sources.get(page.sourceId)!
+      const items = await reading(remote, pdf.getPage(page.index + 1).then((p) => p.getAnnotations()))
       if (items.some((item) => item.subtype === 'Widget')) withFields.add(page.id)
     }
     if (this.destroyed) return
@@ -663,7 +672,8 @@ export class EditorCore implements PdfEditor {
     const unknown = new Set(Object.keys(values))
     const inUse = new Set(this.state.doc.pages.map((p) => p.sourceId))
     for (const id of inUse) {
-      const fields = await this.sources.get(id)!.pdf.getFieldObjects()
+      const { pdf, remote } = this.sources.get(id)!
+      const fields = await reading(remote, pdf.getFieldObjects())
       for (const [name, value] of Object.entries(values)) {
         const field = fields?.get(name) as { exportValues?: string }[] | undefined
         if (!field) continue
@@ -690,8 +700,11 @@ export class EditorCore implements PdfEditor {
     const sources = await Promise.all(
       [...this.sources.values()]
         .filter((s) => used.has(s.id))
-        .map(async ({ id, name, password, pdf }): Promise<SourceDoc> => {
-          if (!data.has(pdf)) data.set(pdf, pdf.getData())
+        .map(async ({ id, name, password, pdf, remote }): Promise<SourceDoc> => {
+          if (!data.has(pdf)) {
+            const all = remote ? remote.whenStreamed().then(() => pdf.getData()) : pdf.getData()
+            data.set(pdf, reading(remote, all))
+          }
           return { id, name, password, bytes: await data.get(pdf)! }
         }),
     )
@@ -817,6 +830,11 @@ export class EditorCore implements PdfEditor {
     this.listeners.clear()
     this.handlers.clear()
   }
+}
+
+/** pdf.js waits forever for a part that cannot be downloaded. */
+function reading<T>(remote: RemoteFile | undefined, job: Promise<T>): Promise<T> {
+  return remote ? remote.guard(job) : job
 }
 
 function withoutExtension(name: string): string {

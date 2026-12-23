@@ -131,6 +131,12 @@ export interface EditorOptions {
   primaryColor?: string
   /** Passed to fetch() when `src` is a URL, e.g. auth headers or credentials. */
   fetchOptions?: RequestInit
+  /**
+   * Show a document from a URL before all of it has arrived. The server must support range requests
+   * (and expose `Content-Range` to other origins); otherwise the whole file is downloaded first.
+   * The URL must stay valid while the document is open. Default: false.
+   */
+  stream?: boolean
   /** Default state of the "lock form fields" option. */
   flattenForms?: boolean
   /** Shows a Save button. It stays busy until the returned promise settles. */

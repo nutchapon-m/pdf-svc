@@ -7,6 +7,7 @@ import {
   type PDFDocumentProxy,
 } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import type { ImageAsset } from '../engine/types'
+import { RemoteFile } from './remoteFile'
 import workerUrl from './pdfWorker?worker&url'
 
 /** Phones and tablets: far less memory for a page than a computer has. */
@@ -68,15 +69,17 @@ export async function readBlob(blob: Blob): Promise<Uint8Array> {
   return bytes
 }
 
-/** Takes over `bytes`: they move to the pdf.js worker, and `pdf.getData()` gives a copy back. */
+/** Takes over `file`: bytes move to the pdf.js worker, and `pdf.getData()` gives a copy back. */
 export async function openPdf(
-  bytes: Uint8Array,
+  file: Uint8Array | RemoteFile,
   askPassword: (wrong: boolean) => Promise<string | null>,
 ): Promise<{ pdf: PDFDocumentProxy; password?: string }> {
   let password: string | undefined
   let cancelled = false
   const task = getDocument({
-    data: bytes,
+    ...(file instanceof RemoteFile
+      ? { range: file, disableStream: !file.background, disableAutoFetch: true }
+      : { data: file }),
     canvasMaxAreaInBytes: onPhone ? MAX_IMAGE_BYTES : undefined,
     cMapUrl: `${pdfjsBase}cmaps/`,
     standardFontDataUrl: `${pdfjsBase}standard_fonts/`,
@@ -96,8 +99,10 @@ export async function openPdf(
     })
   }
   try {
-    return { pdf: await task.promise, password }
+    const pdf = await (file instanceof RemoteFile ? file.guard(task.promise) : task.promise)
+    return { pdf, password }
   } catch (error) {
+    if (!cancelled) void task.destroy()
     if (cancelled) throw new PasswordCancelled()
     throw error
   }

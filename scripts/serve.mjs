@@ -5,6 +5,7 @@
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { pipeline } from 'node:stream'
 import { extname, join, normalize, resolve } from 'node:path'
 
 const TYPES = {
@@ -28,12 +29,22 @@ function serve(folder, port, headers = {}) {
       res.writeHead(404, headers).end('Not found')
       return
     }
-    res.writeHead(200, {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+    const start = range ? Number(range[1]) : 0
+    const end = Math.min(range?.[2] ? Number(range[2]) : Infinity, info.size - 1)
+    if (range && start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${info.size}`, ...headers }).end()
+      return
+    }
+    res.writeHead(range ? 206 : 200, {
       'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
-      'Content-Length': info.size,
+      'Content-Length': range ? end - start + 1 : info.size,
+      'Accept-Ranges': 'bytes',
+      ETag: `"${info.size}-${info.mtimeMs}"`,
+      ...(range && { 'Content-Range': `bytes ${start}-${end}/${info.size}` }),
       ...headers,
     })
-    createReadStream(file).pipe(res)
+    pipeline(createReadStream(file, range ? { start, end } : {}), res, () => {}) // the page may stop early
   }).listen(port, () => console.log(`${folder.padEnd(5)} http://localhost:${port}`))
 }
 

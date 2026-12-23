@@ -26,7 +26,7 @@ import type {
 import { copyBox } from './geometry'
 import { toLocale, translator, type Translate } from './i18n'
 import { DownloadError, RemoteFile, checkStatus, openRemote } from './remoteFile'
-import { PasswordCancelled, downloadBlob, loadFonts, newId, onPhone, openPdf, readBlob } from './resources'
+import { PasswordCancelled, downloadBlob, joinParts, loadFonts, newId, onPhone, openPdf, readBlob } from './resources'
 
 /** Without the bytes: pdf.js has them already, and a second copy could be 100 MB. */
 export interface Source extends Omit<SourceDoc, 'bytes'> {
@@ -727,7 +727,7 @@ export class EditorCore implements PdfEditor {
       )
       this.toast([...new Set(lines)].join('\n'))
     }
-    return new Blob([result.bytes as BlobPart], { type: 'application/pdf' })
+    return joinParts(result.parts, 'application/pdf')
   }
 
   export(options?: ExportOptions): Promise<Blob> {

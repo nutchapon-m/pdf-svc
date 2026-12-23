@@ -69,6 +69,31 @@ export async function readBlob(blob: Blob): Promise<Uint8Array> {
   return bytes
 }
 
+/**
+ * Safari first copies everything a Blob is made of into one buffer, but only refers to other Blobs.
+ * Going through small ones keeps that buffer small.
+ */
+export function joinParts(parts: Uint8Array[], type: string): Blob {
+  const blobs: Blob[] = []
+  let group: BlobPart[] = []
+  let size = 0
+  const flush = () => {
+    blobs.push(new Blob(group))
+    group = []
+    size = 0
+  }
+  for (const part of parts) {
+    for (let at = 0; at < part.length; at += READ_CHUNK) {
+      const piece = part.subarray(at, at + READ_CHUNK)
+      if (size + piece.length > READ_CHUNK) flush()
+      group.push(piece as BlobPart)
+      size += piece.length
+    }
+  }
+  flush()
+  return new Blob(blobs, { type })
+}
+
 /** Takes over `file`: bytes move to the pdf.js worker, and `pdf.getData()` gives a copy back. */
 export async function openPdf(
   file: Uint8Array | RemoteFile,

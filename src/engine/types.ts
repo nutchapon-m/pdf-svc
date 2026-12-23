@@ -93,7 +93,8 @@ export interface BuildWarning {
 }
 
 export interface BuildResult {
-  bytes: Uint8Array
+  /** The file, in order. Large parts share memory with the sources. */
+  parts: Uint8Array[]
   warnings: BuildWarning[]
 }
 

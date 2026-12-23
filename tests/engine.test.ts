@@ -4,7 +4,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { describe, expect, it } from 'vitest'
 import { copyBox, displaySize, toDisplay, toPage, totalRotation } from '../src/core/geometry'
 import { toLocale } from '../src/core/i18n'
-import { buildPdf } from '../src/engine/build'
+import { saveInParts, shared } from '../src/engine/bytes'
+import { buildPdf as buildParts } from '../src/engine/build'
 import { chunkPages, parseRanges } from '../src/engine/ranges'
 import type { BuildInput, PageRef, SourceDoc, TextAnnotation } from '../src/engine/types'
 
@@ -18,6 +19,14 @@ const PNG = Uint8Array.from(
   atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
   (c) => c.charCodeAt(0),
 )
+
+async function buildPdf(input: BuildInput) {
+  const before = input.sources.map((s) => s.bytes.slice())
+  const { parts, warnings } = await buildParts(input)
+  // The writer works on the memory of the sources, which the editor may use again.
+  input.sources.forEach((s, i) => expect(Buffer.compare(s.bytes, before[i])).toBe(0))
+  return { bytes: new Uint8Array(Buffer.concat(parts)), warnings }
+}
 
 async function makeSource(id: string, labels: string[], form = false): Promise<SourceDoc> {
   const doc = await PDFDocument.create()
@@ -323,6 +332,24 @@ describe('encrypted sources', () => {
       expect(await readPages(bytes)).toEqual(['LOCKED'])
     },
   )
+})
+
+describe('saving in parts', () => {
+  it('gives the same file as pdf-lib, without copying large streams', async () => {
+    const scan = Uint8Array.from({ length: 300_000 }, (_, i) => (i * 31) % 256)
+    const make = async () => {
+      const doc = await PDFDocument.create()
+      const stream = doc.context.stream(scan, { Type: 'XObject' })
+      doc.addPage().node.setXObject(PDFName.of('Scan'), doc.context.register(stream))
+      return doc.save()
+    }
+    const bytes = await make()
+    const load = () => PDFDocument.load(shared(bytes), { updateMetadata: false })
+    const parts = await saveInParts(await load())
+    const expected = await (await load()).save({ updateFieldAppearances: false })
+    expect(Buffer.compare(Buffer.concat(parts), expected)).toBe(0)
+    expect(parts.find((p) => p.length === scan.length)?.buffer).toBe(bytes.buffer)
+  })
 })
 
 describe('ranges', () => {

@@ -7,7 +7,7 @@ const file = Uint8Array.from({ length: 6 * 1024 * 1024 }, (_, i) => (i * 7) % 25
 interface Server {
   etag?: string
   /** Status for a range that starts here, or null to answer normally. */
-  fail?: (begin: number, call: number) => number | null
+  fail?: (begin: number, call: number, url: string) => number | null
   size?: number
   noRange?: boolean
   hideRange?: boolean
@@ -15,14 +15,14 @@ interface Server {
 
 function serve(server: Server) {
   const ranges: (string | null)[] = []
-  const calls = vi.fn(async (_url: unknown, init: RequestInit = {}) => {
+  const calls = vi.fn(async (url: unknown, init: RequestInit = {}) => {
     const range = new Headers(init.headers).get('Range')
     ranges.push(range)
     const data = file.subarray(0, server.size ?? file.length)
     const match = /bytes=(\d+)-(\d*)/.exec(range ?? '')
     if (!match || server.noRange) return new Response(data)
     const begin = Number(match[1])
-    const status = server.fail?.(begin, ranges.length)
+    const status = server.fail?.(begin, ranges.length, String(url))
     if (status) return new Response(null, { status })
     const end = match[2] ? Number(match[2]) + 1 : data.length
     const headers = new Headers({ ETag: server.etag ?? 'a' })
@@ -87,6 +87,47 @@ describe('remote file', () => {
     expired = false
     void remote.guard(forever)
     await vi.waitFor(() => expect(parts.has(65536)).toBe(true))
+  })
+
+  it('asks once for a new URL when several parts find it expired', async () => {
+    const { remote, parts } = await open({ fail: (begin, _, url) => (begin > 0 && !url.includes('new') ? 403 : null) })
+    remote.onError = vi.fn()
+    remote.renewUrl = vi.fn(async () => 'https://files.test/a.pdf?new')
+    remote.requestDataRange(65536, 131072)
+    remote.requestDataRange(262144, 327680)
+    await vi.waitFor(() => expect(parts.size).toBe(2))
+    expect(remote.renewUrl).toHaveBeenCalledOnce()
+    expect(remote.onError).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, () => Promise<string>, string]>([
+    ['is refused too', async () => 'https://files.test/a.pdf?other', 'HTTP 403'],
+    ['cannot be had', () => Promise.reject(new Error('offline')), 'offline'],
+  ])('gives up when the new URL %s', async (_, renewUrl, message) => {
+    const { remote } = await open({ fail: (begin) => (begin > 0 ? 403 : null) })
+    remote.renewUrl = vi.fn(renewUrl)
+    const waiting = remote.guard(new Promise<void>(() => {}))
+    remote.requestDataRange(65536, 131072)
+    await expect(waiting).rejects.toThrow(message)
+    expect(remote.renewUrl).toHaveBeenCalledOnce()
+  })
+
+  it('asks the host page once per attempt when it has no new URL', async () => {
+    const { remote } = await open({ fail: (begin) => (begin > 0 ? 403 : null) })
+    remote.renewUrl = vi.fn(() => Promise.reject(new Error('offline')))
+    remote.onError = vi.fn()
+    remote.requestDataRange(65536, 131072)
+    remote.requestDataRange(262144, 327680)
+    const slow = globalThis.fetch
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      await new Promise((resolve) => setTimeout(resolve, 30)) // refused after the first two gave up
+      return slow(...args)
+    })
+    remote.requestDataRange(393216, 458752)
+    await vi.waitFor(() => expect(remote.onError).toHaveBeenCalledTimes(3))
+    expect(remote.renewUrl).toHaveBeenCalledOnce()
+    await expect(remote.guard(new Promise<void>(() => {}))).rejects.toThrow('offline')
+    expect(remote.renewUrl).toHaveBeenCalledTimes(2)
   })
 
   it('does not mix two versions of a file', async () => {

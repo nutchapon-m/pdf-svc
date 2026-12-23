@@ -352,6 +352,10 @@ export class EditorCore implements PdfEditor {
       let file: Uint8Array | RemoteFile
       try {
         file = await this.readSource(item)
+        const { onUrlExpired } = this.options
+        if (file instanceof RemoteFile && onUrlExpired) {
+          file.renewUrl = async () => onUrlExpired(String(item))
+        }
       } catch (error) {
         throw this.fail(error, this.t('errFetch', { name }), 'open')
       }

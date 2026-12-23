@@ -10,9 +10,12 @@ const ATTEMPTS = 4
 export class DownloadError extends Error {
   /** Trying again right away would give the same answer. */
   readonly permanent: boolean
-  constructor(message: string, permanent = false) {
+  /** The server refused this URL, but may accept a newly signed one. */
+  readonly expired: boolean
+  constructor(message: string, permanent = false, expired = false) {
     super(message)
     this.permanent = permanent
+    this.expired = expired
   }
 }
 
@@ -22,7 +25,9 @@ export function checkStatus(response: Response, url: string | URL): void {
   const { origin, pathname } = new URL(url, globalThis.location?.href)
   const { status } = response
   const permanent = status < 500 && status !== 408 && status !== 429
-  throw new DownloadError(`HTTP ${status} for ${origin}${pathname}`, permanent)
+  // Storage services answer an expired link with 403, some with 400 or 401.
+  const expired = status === 400 || status === 401 || status === 403
+  throw new DownloadError(`HTTP ${status} for ${origin}${pathname}`, permanent, expired)
 }
 
 /** Changes when the file does. Null when the server does not let the page read it. */
@@ -87,8 +92,18 @@ export class RemoteFile extends PDFDataRangeTransport {
   readonly background: boolean
   /** A part failed while nothing in `guard` was waiting for it. */
   onError: ((error: Error) => void) | null = null
+  /** Gives a new URL for the same file once the current one has expired. */
+  renewUrl: (() => Promise<string | URL>) | null = null
 
-  private readonly url: string | URL
+  private url: string | URL
+  /**
+   * Shared by all parts that find the URL expired. A failed one is kept until the next `retry`:
+   * dozens of parts may be under way, and each would ask the host page again.
+   */
+  private renewal: Promise<void> | null = null
+  private renewalFailed = false
+  /** Counts the URLs, because a renewed one may look the same (e.g. a new cookie). */
+  private urlNumber = 0
   private readonly init: RequestInit
   private readonly size: number
   private readonly version: string | null
@@ -167,6 +182,10 @@ export class RemoteFile extends PDFDataRangeTransport {
   }
 
   private readonly retry = (): void => {
+    if (this.renewalFailed) {
+      this.renewalFailed = false
+      this.renewal = null
+    }
     const ranges = [...this.failed]
     this.failed.clear()
     for (const [begin, end] of ranges) void this.load(begin, end)
@@ -176,15 +195,28 @@ export class RemoteFile extends PDFDataRangeTransport {
     const bytes = new Uint8Array(end - begin)
     let at = begin
     let attempt = 0
+    let renewed = false
     while (at < end) {
+      const { urlNumber } = this
       try {
         const piece = await this.fetchPiece(at, Math.min(at + PIECE, end))
         bytes.set(piece, at - begin)
         at += piece.byteLength
         attempt = 0
+        renewed = false
       } catch (cause) {
         if (this.controller.signal.aborted || this.complete) return
-        const error = cause instanceof Error ? cause : new Error(String(cause))
+        let error = cause instanceof Error ? cause : new Error(String(cause))
+        if (error instanceof DownloadError && error.expired && this.renewUrl && !renewed) {
+          renewed = true
+          try {
+            if (urlNumber === this.urlNumber) await (this.renewal ??= this.renew(this.renewUrl))
+            continue
+          } catch (reason) {
+            if (this.controller.signal.aborted || this.complete) return
+            error = new DownloadError(`Could not renew the URL: ${String(reason)}`, true)
+          }
+        }
         if (++attempt >= ATTEMPTS || (error instanceof DownloadError && error.permanent)) {
           this.failed.set(begin, end)
           this.report(error instanceof DownloadError ? error : new DownloadError(error.message))
@@ -194,6 +226,17 @@ export class RemoteFile extends PDFDataRangeTransport {
       }
     }
     if (!this.controller.signal.aborted) this.onDataRange(begin, bytes)
+  }
+
+  private async renew(ask: () => Promise<string | URL>): Promise<void> {
+    try {
+      this.url = await ask()
+      this.urlNumber++
+      this.renewal = null
+    } catch (error) {
+      this.renewalFailed = true
+      throw error
+    }
   }
 
   private async fetchPiece(begin: number, end: number): Promise<Uint8Array> {

@@ -78,6 +78,10 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
       } catch (error) {
         release(canvas)
         throw error
+      } finally {
+        // The decoded images: 34 MB for a large scan, also when only a thumbnail was drawn. With the
+        // page list open, a dozen pages are near at once, and iOS stops the WebView.
+        if (onPhone) pdfPage.cleanup()
       }
       if (cancelled) return release(canvas)
       // Swap only when finished, so zooming doesn't flash white.
@@ -102,7 +106,7 @@ export function PdfCanvas({ page, scale, active, hideFields }: Props) {
     }
   }, [editor, sourceId, index, rotation, scale, active, hideFields])
 
-  // pdf.js keeps the decoded images of every page it has drawn: about 35 MB for a scanned A4.
+  // Computers keep the decoded images while the page is near, which makes zooming faster.
   useEffect(() => {
     if (!active) return
     const pdf = editor.sources.get(sourceId)?.pdf

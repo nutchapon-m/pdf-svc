@@ -20,6 +20,26 @@ export function displaySize(page: PageRef) {
   return totalRotation(page) % 180 === 0 ? { w, h } : { w: h, h: w }
 }
 
+/**
+ * The part of the page inside `view`, in points as shown, or null if there is none. `page` and `view`
+ * are boxes on screen; `margin` widens `view` on every side by that share of its size.
+ */
+export function visibleArea(
+  page: { left: number; top: number; width: number; height: number },
+  view: { left: number; top: number; width: number; height: number },
+  size: { w: number; h: number },
+  margin = 0,
+): Rect | null {
+  const along = (start: number, length: number, viewStart: number, viewLength: number, points: number) => {
+    const from = Math.max(0, viewStart - viewLength * margin - start)
+    const to = Math.min(length, viewStart + viewLength * (1 + margin) - start)
+    return [(from / length) * points, ((to - from) / length) * points]
+  }
+  const [x, w] = along(page.left, page.width, view.left, view.width, size.w)
+  const [y, h] = along(page.top, page.height, view.top, view.height, size.h)
+  return w > 0 && h > 0 ? { x, y, w, h } : null
+}
+
 /** Point on the page as shown -> point on the unrotated page. */
 export function toPage(p: Point, page: PageRef): Point {
   const { w, h } = pageSize(page)

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { describe, expect, it } from 'vitest'
-import { copyBox, displaySize, toDisplay, toPage, totalRotation } from '../src/core/geometry'
+import { copyBox, displaySize, toDisplay, toPage, totalRotation, visibleArea } from '../src/core/geometry'
 import { toLocale } from '../src/core/i18n'
 import { saveInParts, shared } from '../src/engine/bytes'
 import { buildPdf as buildParts } from '../src/engine/build'
@@ -417,5 +417,23 @@ describe('language', () => {
     expect(['en', 'en-US', 'EN', 'th', 'th-TH', 'fr', '', undefined].map(toLocale)).toEqual([
       'en', 'en', 'en', 'th', 'th', 'th', 'th', 'th',
     ])
+  })
+})
+
+describe('visible part of a page', () => {
+  const view = { left: 0, top: 0, width: 400, height: 800 }
+  // A 500 x 1000 pt page at 4x, scrolled 400 px right and 1000 px down.
+  const page = { left: -400, top: -1000, width: 2000, height: 4000 }
+  const size = { w: 500, h: 1000 }
+
+  it('is given in points', () => {
+    expect(visibleArea(page, view, size)).toEqual({ x: 100, y: 250, w: 100, h: 200 })
+  })
+  it('grows by the margin but stays on the page', () => {
+    expect(visibleArea(page, view, size, 0.125)).toEqual({ x: 87.5, y: 225, w: 125, h: 250 })
+    expect(visibleArea({ ...page, left: 0, top: 0 }, view, size, 0.125)).toEqual({ x: 0, y: 0, w: 112.5, h: 225 })
+  })
+  it('is null when the page is out of view', () => {
+    expect(visibleArea({ ...page, top: 900 }, view, size)).toBeNull()
   })
 })
